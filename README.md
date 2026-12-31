@@ -5,7 +5,7 @@
 **Live demo:** [https://narek0725.github.io/packet-rescue/](https://narek0725.github.io/packet-rescue/)  
 Share a sample directly: [LED Strip](https://narek0725.github.io/packet-rescue/?sample=led-strip) · [E-Scooter](https://narek0725.github.io/packet-rescue/?sample=scooter-telemetry) · [Modbus RTU](https://narek0725.github.io/packet-rescue/?sample=modbus-rtu) · [BLE Thermometer](https://narek0725.github.io/packet-rescue/?sample=ble-thermometer)
 
-![Packet Rescue Workbench showing the LED Strip byte diff and XOR-8 checksum](docs/screenshot.png)
+![Packet Rescue first screen showing the changed LED brightness byte and checksum](docs/screenshot.png)
 
 ## Why this exists
 
@@ -24,8 +24,8 @@ No hardware is required for this path. Keyboard: `←` `→` to move bytes, `1` 
 - Action A vs Action B byte diff with static / changed / counter / tail roles
 - Protocol findings card with copyable lab notes
 - Guided live workbench: sample cards, a two-action decode stage, and a plain-language byte coach
-- Fluid workbench motion, a playable decode animation, sticky section nav, and reduced-motion support
-- Plain-language hero, 3-step walkthrough, and FAQ for beginners, with offsets and CRC details kept for enthusiasts
+- First-screen decode summary, playable byte animation, sticky section nav, and reduced-motion support
+- Editorial first screen, 3-step walkthrough, and FAQ for beginners, with offsets and CRC details kept for enthusiasts
 - Multi-byte inspector with endianness, signed values, ASCII, and linear scaling
 - Checksum and CRC solver (XOR, sums, complements, and 14 CRC presets) in a Web Worker
 - Four built-in captures: LED XOR, scooter telemetry, Modbus RTU, BLE thermometer
@@ -87,3 +87,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 MIT. See [LICENSE](LICENSE).
+
+Inter and JetBrains Mono are bundled under the SIL Open Font License.

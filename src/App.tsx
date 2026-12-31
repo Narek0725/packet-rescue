@@ -22,6 +22,8 @@ import { Faq } from './components/Faq';
 import { FindingsPanel } from './components/FindingsPanel';
 import { Hero } from './components/Hero';
 import { HowItWorks } from './components/HowItWorks';
+import { ImpactStrip } from './components/ImpactStrip';
+import { SpecRail } from './components/SpecRail';
 import { LiveCapturePanel, type LiveCaptureState } from './components/LiveCapturePanel';
 import { RemoteBuilder } from './components/RemoteBuilder';
 import { SampleCards } from './components/SampleCards';
@@ -371,6 +373,20 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const nodes = document.querySelectorAll('.reveal');
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) entry.target.classList.add('is-visible');
+        }
+      },
+      { threshold: 0.16 },
+    );
+    nodes.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target) || !report) return;
       if (event.key === 'Escape') {
@@ -479,6 +495,10 @@ export default function App() {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const changedColumn = report?.columns.find((column) => column.role === 'changed') ?? null;
+  const toSpecHex = (value: number | undefined) =>
+    value === undefined ? '—' : value.toString(16).toUpperCase().padStart(2, '0');
+
   const handleStoryStep = (step: 1 | 2 | 3) => {
     setStoryStep(step);
     if (step === 1) {
@@ -500,73 +520,85 @@ export default function App() {
         Skip to workbench
       </a>
       <div className="sticky-bar">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2">
-          <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <div>
-              <p className="text-lg font-semibold tracking-tight text-slate-950">Packet Rescue</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleSaveSession}
-                className="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:border-teal-600 cursor-pointer"
-              >
-                Save session
-              </button>
-              <button
-                type="button"
-                onClick={() => sessionFileRef.current?.click()}
-                className="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:border-teal-600 cursor-pointer"
-              >
-                Load session
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyShareLink}
-                className="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:border-teal-600 cursor-pointer"
-              >
-                {copiedShare ? 'Link copied' : 'Copy demo link'}
-              </button>
-              <a
-                href="https://github.com/Narek0725/packet-rescue"
-                className="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:border-teal-600"
-              >
-                GitHub
-              </a>
-              <input
-                ref={sessionFileRef}
-                type="file"
-                accept="application/json,.json"
-                onChange={handleLoadSession}
-                className="hidden"
-              />
-              <span className="hidden sm:inline text-xs font-medium px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
-                Local-first
-              </span>
-            </div>
-          </header>
-          <nav className="mt-2 hidden sm:flex flex-wrap gap-2" aria-label="Page sections">
+        <header className="site-header">
+          <div className="brand-lockup header-pill">
+            <span className="brand-mark" aria-hidden="true" />
+            <p>Packet Rescue</p>
+          </div>
+          <nav className="header-pill header-nav" aria-label="Page sections">
             {[
               ['#how', 'How it works'],
               ['#diff', 'Bytes'],
               ['#checksum', 'Checksum'],
-              ['#findings', 'Findings'],
               ['#remote', 'Remote'],
               ['#faq', 'FAQ'],
             ].map(([href, label]) => (
-              <a
-                key={href}
-                href={href}
-                className="nav-chip px-2.5 py-1 rounded-full text-[11px] border border-slate-200 bg-white/80 text-slate-600 hover:border-teal-600 hover:text-teal-800"
-              >
+              <a key={href} href={href} className="nav-link">
                 {label}
               </a>
             ))}
           </nav>
-        </div>
+          <div className="header-pill header-tools">
+            <button type="button" onClick={handleSaveSession} className="header-action">
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => sessionFileRef.current?.click()}
+              className="header-action"
+            >
+              Load
+            </button>
+            <button type="button" onClick={handleCopyShareLink} className="header-action">
+              {copiedShare ? 'Copied' : 'Copy link'}
+            </button>
+            <a href="https://github.com/Narek0725/packet-rescue" className="header-action">
+              GitHub
+            </a>
+            <input
+              ref={sessionFileRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleLoadSession}
+              className="hidden"
+            />
+            <span className="local-pill">Local-first</span>
+          </div>
+        </header>
       </div>
 
-      <Hero />
+      <section className="hero-stage max-w-6xl mx-auto px-4 sm:px-6">
+        <Hero
+          lead={
+            sourceMode === 'sample'
+              ? `${activeSample.name} is already loaded. The changed byte and checksum are found in this browser.`
+              : sourceMode === 'live'
+                ? 'Connect a gadget, record two actions, and the same decode runs on those frames.'
+                : recordedLogActive
+                  ? 'A recorded serial-monitor dump is loaded. The same compare runs on those frames.'
+                  : 'Paste Action A and Action B, then analyze the frames in this browser.'
+          }
+          onWatch={() => scrollToId('decode')}
+          onHow={() => scrollToId('how')}
+        />
+        <SpecRail
+          changedIndex={changedColumn?.index ?? selectedOffset}
+          valueA={toSpecHex(changedColumn?.valuesA[0])}
+          valueB={toSpecHex(changedColumn?.valuesB[0])}
+          checksumName={activeChecksum?.name ?? null}
+          checksumOffset={activeChecksum?.outOffset ?? null}
+          checksumReady={checksumSettled}
+          onChanged={() => {
+            if (changedColumn) setSelectedOffset(changedColumn.index);
+            scrollToId('decode');
+          }}
+          onChecksum={() => scrollToId('checksum')}
+          onGadget={() => {
+            loadRecordedGadgetLog();
+            window.setTimeout(() => scrollToId('decode'), 40);
+          }}
+        />
+      </section>
 
       <main id="workbench" className="max-w-6xl mx-auto px-4 sm:px-6 pb-8">
         <div className="workbench-stage rounded-[2rem] p-4 sm:p-5 space-y-3">
@@ -1221,12 +1253,14 @@ export default function App() {
         </div>
       </main>
 
+      <ImpactStrip />
+
       <HowItWorks activeStep={activeStoryStep} onSelectStep={handleStoryStep} />
 
       <Faq />
 
-      <footer className="border-t border-slate-200/80 py-8 text-sm text-slate-500">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <footer className="site-footer">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <p>Local-first · no servers · no analytics · MIT license</p>
           <p>
             <a className="text-slate-700 hover:text-teal-800" href="https://github.com/Narek0725/packet-rescue">

@@ -27,18 +27,17 @@ const FAQS = [
 
 export function Faq() {
   return (
-    <section id="faq" className="reveal max-w-5xl mx-auto px-4 sm:px-6 py-12 space-y-5">
-      <div className="text-center space-y-2">
-        <h2 className="text-2xl sm:text-3xl tracking-tight text-slate-950">Questions beginners and enthusiasts both ask</h2>
-        <p className="text-sm sm:text-base text-slate-600">
-          Plain answers first. The workbench above still shows the exact offsets and formulas.
-        </p>
+    <section id="faq" className="reveal faq-section max-w-6xl mx-auto px-4 sm:px-6 py-12">
+      <div className="section-head">
+        <p className="hero-kicker">FAQ</p>
+        <h2>Questions beginners and enthusiasts both ask</h2>
+        <p>Plain answers first. The workbench above still shows the exact offsets and formulas.</p>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="faq-grid">
         {FAQS.map((item) => (
-          <article key={item.q} className="faq-item rounded-3xl border border-slate-200 bg-white/80 p-5">
-            <h3 className="text-base font-semibold text-slate-950">{item.q}</h3>
-            <p className="mt-2 text-sm leading-6 text-slate-600">{item.a}</p>
+          <article key={item.q} className="faq-item">
+            <h3>{item.q}</h3>
+            <p>{item.a}</p>
           </article>
         ))}
       </div>
