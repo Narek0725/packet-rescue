@@ -1,6 +1,6 @@
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { Packet } from './transports/types';
-import { packetsFromSample, SAMPLES } from './transports/sampleReplay';
+import { packetsFromSample, RECORDED_LED_LOG, SAMPLES } from './transports/sampleReplay';
 import { analyzeDiff } from './engine/diff';
 import type { ByteRole } from './engine/diff';
 import { decodeSlice, formatNumber } from './engine/inspector';
@@ -16,6 +16,8 @@ import {
 import { ByteCoach } from './components/ByteCoach';
 import { ChecksumPanel } from './components/ChecksumPanel';
 import { DecodeStage } from './components/DecodeStage';
+import { DecodeVerdict } from './components/DecodeVerdict';
+import { GadgetProof } from './components/GadgetProof';
 import { Faq } from './components/Faq';
 import { FindingsPanel } from './components/FindingsPanel';
 import { Hero } from './components/Hero';
@@ -142,6 +144,8 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   const [selectedOffset, setSelectedOffset] = useState<number | null>(null);
+  const [seenCaptureIdentity, setSeenCaptureIdentity] = useState('');
+  const [recordedLogActive, setRecordedLogActive] = useState(false);
   const [activeChecksum, setActiveChecksum] = useState<ChecksumMatch | null>(null);
   const [span, setSpan] = useState<ByteSpan>(1);
   const [scaleInput, setScaleInput] = useState('1');
@@ -167,13 +171,12 @@ export default function App() {
   const samplePackets = useMemo(() => packetsFromSample(activeSample), [activeSample]);
   const packets = sourceMode === 'sample' ? samplePackets : capturedPackets;
 
-  const handleAnalyzeCustom = () => {
-    const parsedA = parseHexLines(rawA);
-    const parsedB = parseHexLines(rawB);
-
+  const packetsFromHexText = (textA: string, textB: string): Packet[] => {
+    const parsedA = parseHexLines(textA);
+    const parsedB = parseHexLines(textB);
     const baseTs = performance.now();
     let seq = 0;
-    const nextPackets: Packet[] = [
+    return [
       ...parsedA.frames.map((bytes) => ({
         id: `custom-A-${seq++}`,
         ts: baseTs + seq * 10,
@@ -189,9 +192,21 @@ export default function App() {
         label: 'B' as const,
       })),
     ];
+  };
 
+  const handleAnalyzeCustom = () => {
+    setRecordedLogActive(false);
     setSelectedOffset(null);
-    setCapturedPackets(nextPackets);
+    setCapturedPackets(packetsFromHexText(rawA, rawB));
+  };
+
+  const loadRecordedGadgetLog = () => {
+    setSourceMode('custom');
+    setRecordedLogActive(true);
+    setRawA(RECORDED_LED_LOG.rawA);
+    setRawB(RECORDED_LED_LOG.rawB);
+    setSelectedOffset(null);
+    setCapturedPackets(packetsFromHexText(RECORDED_LED_LOG.rawA, RECORDED_LED_LOG.rawB));
   };
 
   const handleFileUpload = async (
@@ -424,13 +439,17 @@ export default function App() {
       ? activeSample.actionALabel
       : sourceMode === 'live'
         ? liveLabelA
-        : 'Imported A';
+        : recordedLogActive
+          ? RECORDED_LED_LOG.labelA
+          : 'Imported A';
   const labelB =
     sourceMode === 'sample'
       ? activeSample.actionBLabel
       : sourceMode === 'live'
         ? liveLabelB
-        : 'Imported B';
+        : recordedLogActive
+          ? RECORDED_LED_LOG.labelB
+          : 'Imported B';
 
   const tickerFrames = packets.slice(0, 10).map((pkt) => formatHexBytes(pkt.bytes));
   const firstInterestingOffset =
@@ -444,18 +463,20 @@ export default function App() {
   const selectedColumn = selectedOffset !== null ? report?.columns[selectedOffset] : undefined;
   const decodeBytesA = report?.packetsA[0] ? Array.from(report.packetsA[0].bytes) : [];
   const decodeBytesB = report?.packetsB[0] ? Array.from(report.packetsB[0].bytes) : [];
+  const captureIdentity =
+    sourceMode === 'sample'
+      ? `sample:${sampleId}`
+      : `${sourceMode}:${recordedLogActive ? 'log' : 'own'}:${packets.length}:${packets[0]?.id ?? 'empty'}`;
+
+  if (!report && seenCaptureIdentity !== '') {
+    setSeenCaptureIdentity('');
+  } else if (report && captureIdentity !== seenCaptureIdentity) {
+    setSeenCaptureIdentity(captureIdentity);
+    setSelectedOffset(firstInterestingOffset);
+  }
 
   const scrollToId = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
-  const startDemo = () => {
-    setSourceMode('sample');
-    setSampleId('led-strip');
-    setUnknownSample(null);
-    setStoryStep(2);
-    setSelectedOffset(2);
-    window.setTimeout(() => scrollToId('decode'), 40);
   };
 
   const handleStoryStep = (step: 1 | 2 | 3) => {
@@ -479,13 +500,10 @@ export default function App() {
         Skip to workbench
       </a>
       <div className="sticky-bar">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3">
-          <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2">
+          <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div>
-              <p className="text-lg sm:text-xl font-semibold tracking-tight text-slate-950">Packet Rescue</p>
-              <p className="hidden sm:block text-sm text-slate-500 mt-0.5">
-                Decode gadget packets. Zero servers, zero API keys.
-              </p>
+              <p className="text-lg font-semibold tracking-tight text-slate-950">Packet Rescue</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -527,7 +545,7 @@ export default function App() {
               </span>
             </div>
           </header>
-          <nav className="mt-3 flex flex-wrap gap-2" aria-label="Page sections">
+          <nav className="mt-2 hidden sm:flex flex-wrap gap-2" aria-label="Page sections">
             {[
               ['#how', 'How it works'],
               ['#diff', 'Bytes'],
@@ -548,18 +566,20 @@ export default function App() {
         </div>
       </div>
 
-      <Hero onStartDemo={startDemo} />
+      <Hero />
 
       <main id="workbench" className="max-w-6xl mx-auto px-4 sm:px-6 pb-8">
-        <div className="workbench-stage rounded-[2rem] p-4 sm:p-6 space-y-6">
+        <div className="workbench-stage rounded-[2rem] p-4 sm:p-5 space-y-3">
         <div className="space-y-1">
           <h2 className="text-xl font-semibold text-white">Live workbench</h2>
           <p className="text-sm text-slate-300">
             {sourceMode === 'sample'
-              ? `${activeSample.name} is loaded. Click the amber byte, then confirm the checksum.`
+              ? `${activeSample.name} is loaded. The changed byte is selected.`
               : sourceMode === 'live'
-                ? 'Connect a device, record Action A, then Action B.'
-                : 'Paste Action A and Action B, then analyze the frames.'}
+                ? 'Connect a device, record Action A, then Action B. The same decode runs on those frames.'
+                : recordedLogActive
+                  ? 'Recorded USB-serial dump loaded. Timestamps were stripped, then the same byte compare ran.'
+                  : 'Paste Action A and Action B, then analyze the frames.'}
           </p>
           {unknownSample && (
             <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/40 rounded-lg px-3 py-2">
@@ -567,7 +587,6 @@ export default function App() {
             </p>
           )}
         </div>
-        <WorkbenchRail active={railStep} onJump={scrollToId} />
 
         {sessionError && (
           <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/40 rounded-lg px-3 py-2">
@@ -578,24 +597,65 @@ export default function App() {
         <SampleCards
           activeId={activeSample.id}
           sampleMode={sourceMode === 'sample'}
-          customActive={sourceMode === 'custom'}
+          customActive={sourceMode === 'custom' && !recordedLogActive}
           liveActive={sourceMode === 'live'}
           onSample={(id) => {
             setSourceMode('sample');
             setSampleId(id);
             setUnknownSample(null);
+            setRecordedLogActive(false);
             setSelectedOffset(null);
             setStoryStep(1);
           }}
           onCustom={() => {
             setSourceMode('custom');
+            setRecordedLogActive(false);
             setCapturedPackets([]);
             setSelectedOffset(null);
           }}
           onLive={() => {
             setSourceMode('live');
+            setRecordedLogActive(false);
             setCapturedPackets([]);
             setSelectedOffset(null);
+          }}
+        />
+
+        {report && decodeBytesA.length > 0 && decodeBytesB.length > 0 && (
+          <DecodeVerdict
+            actionA={labelA}
+            actionB={labelB}
+            columns={report.columns}
+            selectedOffset={selectedOffset}
+            checksum={activeChecksum}
+            checksumReady={checksumSettled}
+            onSelect={(offset) => setSelectedOffset(offset)}
+          />
+        )}
+
+        {report && decodeBytesA.length > 0 && decodeBytesB.length > 0 && (
+          <DecodeStage
+            actionA={labelA}
+            actionB={labelB}
+            bytesA={decodeBytesA}
+            bytesB={decodeBytesB}
+            columns={report.columns}
+            selectedOffset={selectedOffset}
+            onSelect={(offset) => setSelectedOffset(offset)}
+            onPlayDone={() => setSelectedOffset(firstInterestingOffset)}
+          />
+        )}
+
+        <GadgetProof
+          recordedActive={recordedLogActive}
+          liveActive={sourceMode === 'live'}
+          onRecordedLog={loadRecordedGadgetLog}
+          onLive={() => {
+            setSourceMode('live');
+            setRecordedLogActive(false);
+            setCapturedPackets([]);
+            setSelectedOffset(null);
+            window.setTimeout(() => scrollToId('live-capture'), 40);
           }}
         />
 
@@ -613,7 +673,10 @@ export default function App() {
               setSelectedOffset(null);
             }}
             onConfigChange={setLiveConfig}
-            onBackToSamples={() => setSourceMode('sample')}
+            onBackToSamples={() => {
+              setSourceMode('sample');
+              setRecordedLogActive(false);
+            }}
           />
         )}
 
@@ -626,8 +689,9 @@ export default function App() {
               </h2>
               <p className="text-xs text-slate-400">
                 One frame per line. Spaces, commas, semicolons, <code className="font-mono">0x</code>{' '}
-                prefixes, and <code className="font-mono">#</code> / <code className="font-mono">//</code>{' '}
-                comments are accepted.
+                prefixes, serial timestamps, <code className="font-mono">RX</code> prefixes, and{' '}
+                <code className="font-mono">#</code> / <code className="font-mono">//</code> comments
+                are accepted.
               </p>
             </div>
 
@@ -715,18 +779,7 @@ export default function App() {
           </section>
         )}
 
-        {report && decodeBytesA.length > 0 && decodeBytesB.length > 0 && (
-          <DecodeStage
-            actionA={labelA}
-            actionB={labelB}
-            bytesA={decodeBytesA}
-            bytesB={decodeBytesB}
-            columns={report.columns}
-            selectedOffset={selectedOffset}
-            onSelect={(offset) => setSelectedOffset(offset)}
-            onPlayDone={() => setSelectedOffset(firstInterestingOffset)}
-          />
-        )}
+        <WorkbenchRail active={railStep} onJump={scrollToId} />
 
         <ByteCoach
           actionA={labelA}

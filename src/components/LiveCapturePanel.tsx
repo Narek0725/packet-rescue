@@ -306,7 +306,7 @@ export function LiveCapturePanel({
   const recentLog = packets.slice(-40).reverse();
 
   return (
-    <section className="panel rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
+    <section id="live-capture" className="panel rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">

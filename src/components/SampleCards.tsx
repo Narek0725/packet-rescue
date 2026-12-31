@@ -43,12 +43,9 @@ export function SampleCards({
   liveActive,
 }: SampleCardsProps) {
   return (
-    <section id="capture" className="space-y-3">
-      <div>
-        <p className="coach-kicker">Step 1 · Pick a capture</p>
-        <h3 className="text-lg font-semibold text-white">Start with a sample. No hardware needed.</h3>
-      </div>
-      <div className="sample-grid">
+    <section id="capture" className="space-y-2">
+      <p className="coach-kicker">Switch capture</p>
+      <div className="sample-strip" role="list">
         {SAMPLES.map((sample) => {
           const plain = PLAIN[sample.id];
           const active = sampleMode && sample.id === activeId;
@@ -56,24 +53,30 @@ export function SampleCards({
             <button
               key={sample.id}
               type="button"
+              role="listitem"
+              title={plain?.learn ?? sample.description}
               onClick={() => onSample(sample.id)}
-              className={`sample-card ${active ? 'is-active' : ''}`}
+              className={`sample-chip ${active ? 'is-active' : ''}`}
             >
-              <span className="sample-kicker">{plain?.kicker ?? sample.name}</span>
-              <strong>{plain?.title ?? sample.name}</strong>
-              <span>{plain?.learn ?? sample.description}</span>
+              {plain?.title ?? sample.name}
             </button>
           );
         })}
-        <button type="button" onClick={onCustom} className={`sample-card ${customActive ? 'is-active' : ''}`}>
-          <span className="sample-kicker">Your files</span>
-          <strong>Paste hex frames</strong>
-          <span>Bring two actions from a log, CSV, or serial dump.</span>
+        <button
+          type="button"
+          role="listitem"
+          onClick={onCustom}
+          className={`sample-chip ${customActive ? 'is-active' : ''}`}
+        >
+          Paste hex
         </button>
-        <button type="button" onClick={onLive} className={`sample-card ${liveActive ? 'is-active' : ''}`}>
-          <span className="sample-kicker">Real hardware</span>
-          <strong>Live Serial or BLE</strong>
-          <span>Connect a device and capture Action A, then Action B.</span>
+        <button
+          type="button"
+          role="listitem"
+          onClick={onLive}
+          className={`sample-chip ${liveActive ? 'is-active' : ''}`}
+        >
+          Live gadget
         </button>
       </div>
     </section>

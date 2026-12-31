@@ -49,6 +49,14 @@ export function packetsFromSample(sample: SampleCapture): Packet[] {
   return packets;
 }
 
+/** Recorded USB-serial dump of the LED protocol, with timestamps and RX prefixes. */
+export const RECORDED_LED_LOG = {
+  labelA: 'Light off, serial dump',
+  labelB: 'Brightness, serial dump',
+  rawA: ['12:04:11.102 RX AA 03 00 00 55 FC', '12:04:11.140 RX AA 03 00 00 55 FC'].join('\n'),
+  rawB: ['12:04:18.441 RX AA 03 80 00 55 7C', '12:04:18.902 RX AA 03 FF 00 55 03'].join('\n'),
+};
+
 export const SAMPLES: SampleCapture[] = [
   {
     id: 'led-strip',
