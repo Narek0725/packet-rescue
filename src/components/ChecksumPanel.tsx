@@ -33,10 +33,12 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
   const [matches, setMatches] = useState<ChecksumMatch[]>([]);
   const [durationMs, setDurationMs] = useState<number | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [scannedSignature, setScannedSignature] = useState('');
 
   const canScan = frames.length >= 2;
-  const visibleMatches = canScan ? matches : [];
   const signature = framesSignature(frames);
+  const resultsAreCurrent = canScan && scannedSignature === signature;
+  const visibleMatches = resultsAreCurrent ? matches : [];
 
   useEffect(() => {
     onSelectRef.current = onSelectMatch;
@@ -56,6 +58,7 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
       if (event.data.requestId !== requestIdRef.current) return;
       setMatches(event.data.matches);
       setDurationMs(event.data.durationMs);
+      setScannedSignature(lastScannedSignatureRef.current);
       setScanning(false);
 
       const current = activeMatchRef.current;
@@ -79,6 +82,9 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
     }
 
     if (signature === lastScannedSignatureRef.current) return;
+
+    // Drop the previous capture's checksum immediately so findings cannot linger.
+    onSelectRef.current(null);
 
     const handle = window.setTimeout(() => {
       const worker = workerRef.current;
@@ -136,7 +142,7 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
         <span className="text-xs font-mono px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-slate-300">
           {!canScan
             ? 'Need ≥ 2 frames'
-            : scanning
+            : scanning || !resultsAreCurrent
               ? 'Scanning…'
               : durationMs !== null
                 ? `${visibleMatches.length} match${visibleMatches.length === 1 ? '' : 'es'} · ${durationMs.toFixed(2)} ms`
@@ -144,7 +150,7 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
         </span>
       </div>
 
-      {canScan && !scanning && visibleMatches.length === 0 && durationMs !== null && (
+      {resultsAreCurrent && !scanning && visibleMatches.length === 0 && durationMs !== null && (
         <p className="text-xs text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
           No standard trailing checksum matched every frame. Try checking whether the checksum uses a
           custom init/poly, covers a non-trailing offset, or differs on a noisy/partial frame.

@@ -14,9 +14,13 @@ import {
   serializeSession,
 } from './engine/session';
 import { ChecksumPanel } from './components/ChecksumPanel';
+import { FindingsPanel } from './components/FindingsPanel';
+import { GuideBanner } from './components/GuideBanner';
 import { LiveCapturePanel, type LiveCaptureState } from './components/LiveCapturePanel';
 import { RemoteBuilder } from './components/RemoteBuilder';
 import type { ChecksumMatch } from './engine/checksums';
+import { buildProtocolFindings, formatLabNotes } from './engine/findings';
+import { formatHexBytes } from './engine/hex';
 
 const ROLE_STYLES: Record<ByteRole, { label: string; cell: string; badge: string }> = {
   static: {
@@ -67,9 +71,38 @@ function parseNumericInput(raw: string, fallback: number): { value: number; vali
   return { value: parsed, valid: true };
 }
 
+function readSampleIdFromUrl(): string {
+  if (typeof window === 'undefined') return SAMPLES[0].id;
+  const requested = new URLSearchParams(window.location.search).get('sample');
+  return SAMPLES.some((sample) => sample.id === requested) ? requested! : SAMPLES[0].id;
+}
+
+function writeSampleIdToUrl(sampleId: string): void {
+  const url = new URL(window.location.href);
+  url.searchParams.set('sample', sampleId);
+  window.history.replaceState({}, '', url);
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
+const GUIDE_STORAGE_KEY = 'packet-rescue-guide';
+
 export default function App() {
   const [sourceMode, setSourceMode] = useState<'sample' | 'custom' | 'live'>('sample');
-  const [sampleId, setSampleId] = useState(SAMPLES[0].id);
+  const [sampleId, setSampleId] = useState(readSampleIdFromUrl);
+  const [guideOpen, setGuideOpen] = useState(() => {
+    try {
+      return localStorage.getItem(GUIDE_STORAGE_KEY) !== 'dismissed';
+    } catch {
+      return true;
+    }
+  });
+  const [copiedNotes, setCopiedNotes] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
   const [capturedPackets, setCapturedPackets] = useState<Packet[]>([]);
   const [liveLabelA, setLiveLabelA] = useState('Live A');
   const [liveLabelB, setLiveLabelB] = useState('Live B');
@@ -200,6 +233,10 @@ export default function App() {
   };
 
   const report = useMemo(() => analyzeDiff(packets), [packets]);
+  const findings = useMemo(
+    () => buildProtocolFindings(report, activeChecksum),
+    [report, activeChecksum],
+  );
   const alignedFrames = useMemo(
     () => (report ? [...report.packetsA, ...report.packetsB].map((p) => p.bytes) : []),
     [report],
@@ -261,6 +298,81 @@ export default function App() {
     }
   }, [selectedOffset]);
 
+  useEffect(() => {
+    if (sourceMode === 'sample') writeSampleIdToUrl(sampleId);
+  }, [sourceMode, sampleId]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isTypingTarget(event.target) || !report) return;
+      if (event.key === 'Escape') {
+        setSelectedOffset(null);
+        return;
+      }
+      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        event.preventDefault();
+        setSelectedOffset((prev) => {
+          const current = prev ?? (event.key === 'ArrowRight' ? -1 : report.frameLength);
+          const next = event.key === 'ArrowRight' ? current + 1 : current - 1;
+          if (next < 0 || next >= report.frameLength) return prev;
+          return next;
+        });
+        return;
+      }
+      if (event.key === '1' || event.key === '2' || event.key === '4') {
+        const nextSpan = Number(event.key) as ByteSpan;
+        if (selectedOffset !== null && selectedOffset + nextSpan <= report.frameLength) {
+          setSpan(nextSpan);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [report, selectedOffset]);
+
+  const dismissGuide = () => {
+    setGuideOpen(false);
+    try {
+      localStorage.setItem(GUIDE_STORAGE_KEY, 'dismissed');
+    } catch {
+      // Ignore private-mode storage failures.
+    }
+  };
+
+  const handleCopyNotes = async () => {
+    if (!findings || !report) return;
+    const title =
+      sourceMode === 'sample'
+        ? activeSample.name
+        : sourceMode === 'live'
+          ? 'Live Capture'
+          : 'Imported Capture';
+    const notes = formatLabNotes(
+      title,
+      findings,
+      report.packetsA.map((pkt) => pkt.bytes),
+      report.packetsB.map((pkt) => pkt.bytes),
+      formatHexBytes,
+    );
+    try {
+      await navigator.clipboard.writeText(notes);
+      setCopiedNotes(true);
+      window.setTimeout(() => setCopiedNotes(false), 1600);
+    } catch {
+      setCopiedNotes(false);
+    }
+  };
+
+  const handleCopyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedShare(true);
+      window.setTimeout(() => setCopiedShare(false), 1600);
+    } catch {
+      setCopiedShare(false);
+    }
+  };
+
   const labelA =
     sourceMode === 'sample'
       ? activeSample.actionALabel
@@ -286,17 +398,32 @@ export default function App() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={handleSaveSession}
               className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 cursor-pointer"
             >
               Save session
             </button>
             <button
+              type="button"
               onClick={() => sessionFileRef.current?.click()}
               className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 cursor-pointer"
             >
               Load session
             </button>
+            <button
+              type="button"
+              onClick={handleCopyShareLink}
+              className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 cursor-pointer"
+            >
+              {copiedShare ? 'Link copied' : 'Copy demo link'}
+            </button>
+            <a
+              href="https://github.com/Narek0725/packet-rescue"
+              className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500"
+            >
+              GitHub
+            </a>
             <input
               ref={sessionFileRef}
               type="file"
@@ -314,6 +441,14 @@ export default function App() {
           <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/40 rounded-lg px-3 py-2">
             {sessionError}
           </p>
+        )}
+
+        {guideOpen && sourceMode === 'sample' && (
+          <GuideBanner
+            sampleName={activeSample.name}
+            selectedOffset={selectedOffset}
+            onDismiss={dismissGuide}
+          />
         )}
 
         {/* Source Switcher */}
@@ -647,6 +782,10 @@ export default function App() {
           onSelectMatch={setActiveChecksum}
         />
 
+        {findings && (
+          <FindingsPanel findings={findings} onCopyNotes={handleCopyNotes} copied={copiedNotes} />
+        )}
+
         {/* Multi-Byte & Scaling Inspector */}
         {report && selectedCol && selectedOffset !== null ? (
           <section
@@ -833,6 +972,17 @@ export default function App() {
           }
           liveConfig={sourceMode === 'live' ? liveConfig : undefined}
         />
+
+        <footer className="border-t border-slate-800 pt-4 pb-2 text-xs text-slate-500 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <p>Local-first · no servers · no analytics · MIT license</p>
+          <p>
+            <a className="text-slate-300 hover:text-white" href="https://github.com/Narek0725/packet-rescue">
+              Source on GitHub
+            </a>
+            {' · '}
+            Keyboard: ← → bytes, 1/2/4 span, Esc clear
+          </p>
+        </footer>
       </div>
     </div>
   );

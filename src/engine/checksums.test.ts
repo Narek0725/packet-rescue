@@ -88,6 +88,18 @@ describe('findChecksumMatches', () => {
     });
   });
 
+  it('matches BLE Thermometer sample as CRC-8/SMBUS [0..3] -> [4]', () => {
+    const sample = SAMPLES[3];
+    const frames = [...sample.framesA, ...sample.framesB].map(parseHex);
+    const matches = findChecksumMatches(frames);
+    expect(matches[0]).toMatchObject({
+      algoId: 'crc:CRC-8/SMBUS',
+      sliceStart: 0,
+      sliceEnd: 4,
+      outOffset: 4,
+    });
+  });
+
   it('matches Modbus RTU sample as CRC-16/MODBUS LE [0..5] -> [6..7]', () => {
     const sample = SAMPLES[2];
     const frames = [...sample.framesA, ...sample.framesB].map(parseHex);

@@ -1,25 +1,32 @@
 # Packet Rescue Workbench
 
-Diff Serial/BLE hardware packets in the browser, find the checksum or CRC, and export a standalone offline remote — with no backend, API keys, or cloud services.
+**Reverse-engineer Serial and BLE gadgets in the browser.** Diff Action A vs Action B packets, recover the checksum or CRC, and export a standalone offline remote — with no backend, API keys, or cloud services.
 
 **Live demo:** [https://narek0725.github.io/packet-rescue/](https://narek0725.github.io/packet-rescue/)  
-The demo goes live once GitHub Pages is enabled for this repository (see [Hosting on GitHub Pages](#hosting-on-github-pages)).
+Share a sample directly: [LED Strip](https://narek0725.github.io/packet-rescue/?sample=led-strip) · [E-Scooter](https://narek0725.github.io/packet-rescue/?sample=scooter-telemetry) · [Modbus RTU](https://narek0725.github.io/packet-rescue/?sample=modbus-rtu) · [BLE Thermometer](https://narek0725.github.io/packet-rescue/?sample=ble-thermometer)
 
 ![Packet Rescue Workbench showing the LED Strip sample replay](docs/screenshot.png)
 
-## Quick start (sample replay)
+## Why this exists
 
-1. Open the app (`npm run dev` locally, or the live demo once Pages is enabled).
-2. Click **LED Strip (XOR)**. The workbench replays built-in Action A / Action B frames and highlights the brightness byte plus the trailing XOR checksum.
-3. Click a byte in the diff table to inspect it, then use **Prefill from current sample/capture** and **Download remote.html** to export an offline remote.
+Cheap hardware often speaks an undocumented binary protocol. Packet Rescue is built for the moment you have two captures — lights off vs lights on, scooter stopped vs moving — and need to see which bytes are payload, which are counters, and which are checksums. Everything runs locally, so classroom, lab, and field captures never leave the machine.
 
-No hardware is required for this path. The other built-in samples cover a rolling counter with Sum-8 and a Modbus RTU CRC-16 frame.
+## 60-second demo
+
+1. Open the [live demo](https://narek0725.github.io/packet-rescue/?sample=led-strip) or run `npm run dev`.
+2. The **LED Strip (XOR)** sample is already loaded. Amber bytes changed; the violet byte is the checksum.
+3. Click byte `[2]`, then use **Copy lab notes** or **Prefill from current sample/capture** and **Download remote.html**.
+
+No hardware is required for this path. Keyboard: `←` `→` to move bytes, `1` `2` `4` to change span, `Esc` to clear.
 
 ## Features
 
 - Action A vs Action B byte diff with static / changed / counter / tail roles
+- Protocol findings card with copyable lab notes
 - Multi-byte inspector with endianness, signed values, ASCII, and linear scaling
 - Checksum and CRC solver (XOR, sums, complements, and 14 CRC presets) in a Web Worker
+- Four built-in captures: LED XOR, scooter telemetry, Modbus RTU, BLE thermometer
+- Shareable sample URLs (`?sample=led-strip`)
 - Paste or import `.hex` / `.csv` / `.txt` / `.log` frames with per-line error reporting
 - Live capture over Web Serial or Web Bluetooth, with a bounded packet buffer
 - Save and load a captured session as a local JSON file
@@ -63,19 +70,17 @@ VITE_BASE=/packet-rescue/ npm run build
 ```
 
 ## Hosting on GitHub Pages
-A static GitHub Pages workflow is included at `.github/workflows/deploy.yml`. It type-checks, lints, and runs tests before building with `VITE_BASE=/<repo-name>/` so assets resolve on project subpaths.
+A static GitHub Pages workflow is included at `.github/workflows/deploy.yml`. It type-checks, lints, and runs tests before building with `VITE_BASE=/<repo-name>/` so assets resolve on project subpaths. Pull requests run the same checks in `.github/workflows/ci.yml`.
 
-The last deploy failed with `Branch "main" is not allowed to deploy to github-pages due to environment protection rules`. That is a repository settings issue, not a workflow bug. The owner needs to:
+If a deploy fails with `Branch "main" is not allowed to deploy to github-pages`, allow `main` under **Settings → Environments → github-pages**, set **Settings → Pages → Source** to **GitHub Actions**, then re-run the workflow.
 
-1. Open **Settings → Pages** and set **Source** to **GitHub Actions**.
-2. Open **Settings → Environments → github-pages**.
-3. Under **Deployment branches and tags**, allow `main` (choose **No restriction**, or **Selected branches and tags** and add `main`).
-4. Re-run the **Deploy to GitHub Pages** workflow, or push to `main`.
-
-Until those settings are saved, the live demo URL will not publish.
+The live demo is [https://narek0725.github.io/packet-rescue/](https://narek0725.github.io/packet-rescue/). After merging UI changes, wait for the Pages workflow on `main` to finish before expecting the public site to update.
 
 ## Hardware Testing Note
 Live Web Serial and Web Bluetooth hardware testing requires a **Chromium-based browser** (or Bluefy on iOS for BLE) served over **HTTPS or `localhost`**. If a browser blocks hardware access when opening an exported `remote.html` via `file://`, serve it from `localhost` or host it on GitHub Pages.
+
+## Contributing
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 MIT. See [LICENSE](LICENSE).

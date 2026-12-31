@@ -101,6 +101,16 @@ export const SAMPLES: SampleCapture[] = [
       '01 06 00 01 00 03 98 0B',
     ],
   },
+  {
+    id: 'ble-thermometer',
+    name: 'BLE Thermometer (CRC-8)',
+    description: '5-byte sensor notify with a rolling sequence, uint16 BE temperature in tenths, and CRC-8/SMBUS.',
+    actionALabel: 'Room (21.0 °C)',
+    actionBLabel: 'Warm (27.0 °C)',
+    hint: 'Byte 1 increments every frame. Bytes 2–3 are temperature × 10 in big-endian (210 vs 270). Byte 4 is CRC-8/SMBUS.',
+    framesA: ['A5 01 00 D2 EA', 'A5 02 00 D2 57'],
+    framesB: ['A5 03 01 0E 33', 'A5 04 01 0E 25'],
+  },
 ];
 
 export class SampleReplayAdapter implements TransportAdapter {
