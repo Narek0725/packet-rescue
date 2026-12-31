@@ -24,7 +24,7 @@ export function WorkbenchRail({ active, onJump }: WorkbenchRailProps) {
             onClick={() => onJump(step.id)}
             className={`rail-step ${current ? 'is-current' : ''} ${done ? 'is-done' : ''}`}
           >
-            <span className="rail-num">{done ? '✓' : step.n}</span>
+            <span className="rail-num">{done ? '✓' : `/0${step.n}`}</span>
             <span>{step.label}</span>
           </button>
         );

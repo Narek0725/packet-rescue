@@ -41,7 +41,7 @@ export function DecodeVerdict({
   return (
     <section className="decode-verdict" aria-live="polite">
       <div>
-        <p className="coach-kicker">What changed</p>
+        <p className="coach-kicker">/ 01 · What changed</p>
         <h2>
           {focus
             ? `Byte [${focus.index}] is ${hex(focus.valuesA[0])} in “${actionA}” and ${hex(focus.valuesB[0])} in “${actionB}”.`
@@ -56,10 +56,10 @@ export function DecodeVerdict({
       </div>
       {focus && (
         <button type="button" className="decode-verdict-byte" onClick={() => onSelect(focus.index)}>
-          <span>{hex(focus.valuesA[0])}</span>
           <small>A [{focus.index}]</small>
-          <span>{hex(focus.valuesB[0])}</span>
+          <span>{hex(focus.valuesA[0])}</span>
           <small>B [{focus.index}]</small>
+          <span>{hex(focus.valuesB[0])}</span>
         </button>
       )}
     </section>

@@ -9,7 +9,7 @@ export function GadgetProof({ recordedActive, liveActive, onRecordedLog, onLive 
   return (
     <section id="gadget" className="gadget-proof">
       <div>
-        <p className="coach-kicker">Same decode, real gadget</p>
+        <p className="coach-kicker">/ 03 · Real gadget</p>
         <h2>The same compare runs on a serial-monitor dump.</h2>
         <p>
           Timestamps and RX prefixes are stripped, then the same Action A / Action B compare runs.
