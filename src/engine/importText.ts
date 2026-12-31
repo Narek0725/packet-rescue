@@ -3,6 +3,19 @@ export interface ParsedImport {
   errors: string[];
 }
 
+/** Strip a serial-monitor timestamp or RX/TX prefix and keep the hex frame. */
+export function payloadFromCaptureLine(line: string): string {
+  const marked = line.match(/(?:^|\s)(?:RX|TX)\s*[:-]?\s+(.+)$/i);
+  if (marked?.[1]) return marked[1].trim();
+
+  const timed = line.match(
+    /^(?:\d{4}-\d{2}-\d{2}[ T])?\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\s+(?:->\s+)?(.+)$/,
+  );
+  if (timed?.[1]) return timed[1].trim();
+
+  return line;
+}
+
 export function parseHexLines(raw: string, maxFrames = 200, maxBytes = 512): ParsedImport {
   const frames: Uint8Array[] = [];
   const errors: string[] = [];
@@ -18,7 +31,8 @@ export function parseHexLines(raw: string, maxFrames = 200, maxBytes = 512): Par
       break;
     }
 
-    const tokens = withoutComment.split(/[\s,;:|]+/).filter(Boolean);
+    const payload = payloadFromCaptureLine(withoutComment);
+    const tokens = payload.split(/[\s,;:|]+/).filter(Boolean);
     const bytes: number[] = [];
     let lineError: string | null = null;
 

@@ -42,6 +42,18 @@ describe('parseHexLines', () => {
     ]);
   });
 
+  it('reads hex frames out of a timestamped serial dump', () => {
+    const result = parseHexLines(
+      ['12:04:11.102 RX AA 03 00 00 55 FC', '2026-12-31 12:04:18.441 -> AA 03 80 00 55 7C'].join(
+        '\n',
+      ),
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.frames).toHaveLength(2);
+    expect(Array.from(result.frames[0])).toEqual([0xaa, 0x03, 0x00, 0x00, 0x55, 0xfc]);
+    expect(Array.from(result.frames[1])).toEqual([0xaa, 0x03, 0x80, 0x00, 0x55, 0x7c]);
+  });
+
   it('enforces maxFrames and maxBytes limits', () => {
     const manyLines = Array.from({ length: 5 }, () => 'AA BB').join('\n');
     const frameLimited = parseHexLines(manyLines, 3, 512);

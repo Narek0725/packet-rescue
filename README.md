@@ -13,9 +13,9 @@ Cheap hardware often speaks an undocumented binary protocol. Packet Rescue is bu
 
 ## 60-second demo
 
-1. Open the [live demo](https://narek0725.github.io/packet-rescue/?sample=led-strip) or run `npm run dev`. The workbench is the first working surface after the short header.
-2. The live workbench opens on the **LED lights** sample. Press **Play the decode** to watch lights-off and lights-on bytes appear.
-3. Click the amber brightness byte `[2]`. The coach explains what changed. The remote builder prefills from the capture on screen; then use **Copy lab notes** or **Download remote.html**.
+1. Open the [live demo](https://narek0725.github.io/packet-rescue/?sample=led-strip) or run `npm run dev`. The LED capture is already decoded: Action A, Action B, the changed brightness byte `[2]`, and the checksum.
+2. Press **Decode the recorded gadget log** to run the same compare on a timestamped USB-serial dump of that protocol. **Capture my gadget** opens live Serial or Bluetooth when you have a device.
+3. The remote builder prefills from the capture on screen; then use **Copy lab notes** or **Download remote.html**.
 
 No hardware is required for this path. Keyboard: `←` `→` to move bytes, `1` `2` `4` to change span, `Esc` to clear.
 
