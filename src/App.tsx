@@ -1,11 +1,18 @@
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { Packet } from './transports/types';
-import { SAMPLES, SampleReplayAdapter } from './transports/sampleReplay';
+import { packetsFromSample, SAMPLES } from './transports/sampleReplay';
 import { analyzeDiff } from './engine/diff';
 import type { ByteRole } from './engine/diff';
 import { decodeSlice, formatNumber } from './engine/inspector';
 import type { ByteSpan } from './engine/inspector';
 import { parseHexLines } from './engine/importText';
+import { appendPacketCapped, LIVE_CAPTURE_PACKET_CAP } from './engine/captureBuffer';
+import {
+  hexLinesFromPackets,
+  packetsFromSession,
+  parseSavedSession,
+  serializeSession,
+} from './engine/session';
 import { ChecksumPanel } from './components/ChecksumPanel';
 import { LiveCapturePanel, type LiveCaptureState } from './components/LiveCapturePanel';
 import { RemoteBuilder } from './components/RemoteBuilder';
@@ -63,10 +70,12 @@ function parseNumericInput(raw: string, fallback: number): { value: number; vali
 export default function App() {
   const [sourceMode, setSourceMode] = useState<'sample' | 'custom' | 'live'>('sample');
   const [sampleId, setSampleId] = useState(SAMPLES[0].id);
-  const [packets, setPackets] = useState<Packet[]>([]);
+  const [capturedPackets, setCapturedPackets] = useState<Packet[]>([]);
   const [liveLabelA, setLiveLabelA] = useState('Live A');
   const [liveLabelB, setLiveLabelB] = useState('Live B');
   const [liveConfig, setLiveConfig] = useState<LiveCaptureState | undefined>(undefined);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const sessionFileRef = useRef<HTMLInputElement | null>(null);
 
   const [selectedOffset, setSelectedOffset] = useState<number | null>(null);
   const [activeChecksum, setActiveChecksum] = useState<ChecksumMatch | null>(null);
@@ -80,7 +89,6 @@ export default function App() {
   const [importErrorsA, setImportErrorsA] = useState<string[]>([]);
   const [importErrorsB, setImportErrorsB] = useState<string[]>([]);
 
-  const adapterRef = useRef<SampleReplayAdapter>(new SampleReplayAdapter());
   const inspectorRef = useRef<HTMLElement | null>(null);
   const prevSelectedOffsetRef = useRef<number | null>(null);
 
@@ -89,22 +97,8 @@ export default function App() {
     [sampleId],
   );
 
-  useEffect(() => {
-    if (sourceMode !== 'sample') return;
-
-    const adapter = adapterRef.current;
-    const unsubscribe = adapter.onPacket((pkt) => {
-      setPackets((prev) => [...prev, pkt]);
-    });
-
-    setPackets([]);
-    setSelectedOffset(null);
-    adapter.loadSample(activeSample);
-
-    return () => {
-      unsubscribe();
-    };
-  }, [sourceMode, activeSample]);
+  const samplePackets = useMemo(() => packetsFromSample(activeSample), [activeSample]);
+  const packets = sourceMode === 'sample' ? samplePackets : capturedPackets;
 
   const handleAnalyzeCustom = () => {
     const parsedA = parseHexLines(rawA);
@@ -132,7 +126,7 @@ export default function App() {
     ];
 
     setSelectedOffset(null);
-    setPackets(nextPackets);
+    setCapturedPackets(nextPackets);
   };
 
   const handleFileUpload = async (
@@ -150,11 +144,66 @@ export default function App() {
     event.target.value = '';
   };
 
+  const handleSaveSession = () => {
+    const session = serializeSession({
+      sourceMode,
+      sampleId,
+      liveLabelA,
+      liveLabelB,
+      rawA,
+      rawB,
+      packets,
+    });
+    const blob = new Blob([JSON.stringify(session, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'packet-rescue-session.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setSessionError(null);
+  };
+
+  const handleLoadSession = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    try {
+      const parsedJson: unknown = JSON.parse(await file.text());
+      const parsed = parseSavedSession(parsedJson);
+      if (!parsed.session) {
+        setSessionError(parsed.error ?? 'Could not read session file.');
+        return;
+      }
+
+      const restored = packetsFromSession(parsed.session);
+      setCapturedPackets(restored);
+      setLiveLabelA(parsed.session.liveLabelA);
+      setLiveLabelB(parsed.session.liveLabelB);
+      setRawA(parsed.session.rawA || hexLinesFromPackets(restored, 'A'));
+      setRawB(parsed.session.rawB || hexLinesFromPackets(restored, 'B'));
+      setSampleId(parsed.session.sampleId || SAMPLES[0].id);
+      setSelectedOffset(null);
+      setSessionError(null);
+
+      // Sample mode derives packets from the built-in replay, so restore captured
+      // work into Paste/Import unless the file was saved from a live capture.
+      setSourceMode(parsed.session.sourceMode === 'live' ? 'live' : 'custom');
+    } catch {
+      setSessionError('Session file is not valid JSON.');
+    }
+  };
+
   const report = useMemo(() => analyzeDiff(packets), [packets]);
   const alignedFrames = useMemo(
-  () => (report ? [...report.packetsA, ...report.packetsB].map((p) => p.bytes) : []),
-  [report],
-);
+    () => (report ? [...report.packetsA, ...report.packetsB].map((p) => p.bytes) : []),
+    [report],
+  );
 
   const effectiveSpan: ByteSpan = useMemo(() => {
     if (!report || selectedOffset === null) return span;
@@ -235,10 +284,37 @@ export default function App() {
               Local-first Action A vs. Action B byte diffing — zero servers, zero API keys.
             </p>
           </div>
-          <span className="self-start sm:self-auto text-xs font-mono px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
-            v1.0 MVP · Zero-Server Workbench
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleSaveSession}
+              className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 cursor-pointer"
+            >
+              Save session
+            </button>
+            <button
+              onClick={() => sessionFileRef.current?.click()}
+              className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 cursor-pointer"
+            >
+              Load session
+            </button>
+            <input
+              ref={sessionFileRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleLoadSession}
+              className="hidden"
+            />
+            <span className="text-xs font-mono px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+              v1.0 · Zero-Server Workbench
+            </span>
+          </div>
         </header>
+
+        {sessionError && (
+          <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/40 rounded-lg px-3 py-2">
+            {sessionError}
+          </p>
+        )}
 
         {/* Source Switcher */}
         <section className="flex flex-wrap gap-2">
@@ -250,6 +326,7 @@ export default function App() {
                 onClick={() => {
                   setSourceMode('sample');
                   setSampleId(sample.id);
+                  setSelectedOffset(null);
                 }}
                 className={`px-3.5 py-2 rounded-lg text-sm font-medium transition cursor-pointer border ${
                   active
@@ -264,7 +341,7 @@ export default function App() {
           <button
             onClick={() => {
               setSourceMode('custom');
-              setPackets([]);
+              setCapturedPackets([]);
               setSelectedOffset(null);
             }}
             className={`px-3.5 py-2 rounded-lg text-sm font-medium transition cursor-pointer border ${
@@ -278,7 +355,7 @@ export default function App() {
           <button
             onClick={() => {
               setSourceMode('live');
-              setPackets([]);
+              setCapturedPackets([]);
               setSelectedOffset(null);
             }}
             className={`px-3.5 py-2 rounded-lg text-sm font-medium transition cursor-pointer border ${
@@ -299,9 +376,9 @@ export default function App() {
             labelB={liveLabelB}
             onLabelAChange={setLiveLabelA}
             onLabelBChange={setLiveLabelB}
-            onPacket={(pkt) => setPackets((prev) => [...prev, pkt])}
+            onPacket={(pkt) => setCapturedPackets((prev) => appendPacketCapped(prev, pkt))}
             onClear={() => {
-              setPackets([]);
+              setCapturedPackets([]);
               setSelectedOffset(null);
             }}
             onConfigChange={setLiveConfig}
@@ -398,7 +475,7 @@ export default function App() {
                   setRawB('');
                   setImportErrorsA([]);
                   setImportErrorsB([]);
-                  setPackets([]);
+                  setCapturedPackets([]);
                   setSelectedOffset(null);
                 }}
                 className="px-3 py-2 rounded-lg text-sm text-slate-400 hover:text-slate-200 border border-slate-800 cursor-pointer"
@@ -436,6 +513,12 @@ export default function App() {
         </section>
 
         {/* Alignment Warnings */}
+        {sourceMode === 'live' && capturedPackets.length >= LIVE_CAPTURE_PACKET_CAP && (
+          <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+            Live capture keeps the latest {LIVE_CAPTURE_PACKET_CAP} frames so long sessions stay
+            responsive. Older packets are dropped first.
+          </p>
+        )}
         {report && report.skippedCount > 0 && (
           <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
             Skipped {report.skippedCount} frame(s) whose length did not match the dominant{' '}

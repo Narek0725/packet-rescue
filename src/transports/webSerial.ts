@@ -1,3 +1,4 @@
+import { SERIAL_RX_FRAME_CAP } from '../engine/captureBuffer';
 import type { Packet, TransportAdapter, TransportConfig } from './types';
 
 export interface SerialFramingOptions {
@@ -119,6 +120,8 @@ export class WebSerialAdapter implements TransportAdapter {
       const byte = chunk[i];
       this.rxBuffer.push(byte);
       if (this.delimiterByte !== null && byte === this.delimiterByte) {
+        this.flushBuffer();
+      } else if (this.rxBuffer.length >= SERIAL_RX_FRAME_CAP) {
         this.flushBuffer();
       }
     }

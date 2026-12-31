@@ -16,16 +16,35 @@ const CONFIDENCE_STYLES: Record<ChecksumMatch['confidence'], string> = {
 
 const matchKey = (m: ChecksumMatch) => `${m.algoId}:${m.endian}:${m.sliceStart}:${m.outOffset}`;
 
+const CHECKSUM_SCAN_DEBOUNCE_MS = 280;
+
+function framesSignature(frames: Uint8Array[]): string {
+  return frames.map((frame) => Array.from(frame).join(',')).join('|');
+}
+
 export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPanelProps) {
   const workerRef = useRef<Worker | null>(null);
   const requestIdRef = useRef(0);
   const onSelectRef = useRef(onSelectMatch);
-  onSelectRef.current = onSelectMatch;
+  const activeMatchRef = useRef(activeMatch);
+  const lastScannedSignatureRef = useRef<string>('');
 
   const [scanning, setScanning] = useState(false);
   const [matches, setMatches] = useState<ChecksumMatch[]>([]);
   const [durationMs, setDurationMs] = useState<number | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const canScan = frames.length >= 2;
+  const visibleMatches = canScan ? matches : [];
+  const signature = framesSignature(frames);
+
+  useEffect(() => {
+    onSelectRef.current = onSelectMatch;
+  }, [onSelectMatch]);
+
+  useEffect(() => {
+    activeMatchRef.current = activeMatch;
+  }, [activeMatch]);
 
   useEffect(() => {
     const worker = new Worker(new URL('../engine/crc.worker.ts', import.meta.url), {
@@ -38,7 +57,11 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
       setMatches(event.data.matches);
       setDurationMs(event.data.durationMs);
       setScanning(false);
-      onSelectRef.current(event.data.matches[0] ?? null);
+
+      const current = activeMatchRef.current;
+      const preserved =
+        current && event.data.matches.find((match) => matchKey(match) === matchKey(current));
+      onSelectRef.current(preserved ?? event.data.matches[0] ?? null);
     };
 
     return () => {
@@ -48,25 +71,33 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
   }, []);
 
   useEffect(() => {
-    const worker = workerRef.current;
-    if (!worker) return;
-
-    if (frames.length < 2) {
+    if (!canScan) {
       requestIdRef.current += 1;
-      setScanning(false);
-      setMatches([]);
-      setDurationMs(null);
+      lastScannedSignatureRef.current = '';
       onSelectRef.current(null);
       return;
     }
 
-    const requestId = requestIdRef.current + 1;
-    requestIdRef.current = requestId;
-    setScanning(true);
+    if (signature === lastScannedSignatureRef.current) return;
 
-    const payload: CrcWorkerRequest = { requestId, frames };
-    worker.postMessage(payload);
-  }, [frames]);
+    const handle = window.setTimeout(() => {
+      const worker = workerRef.current;
+      if (!worker) return;
+      if (signature === lastScannedSignatureRef.current) return;
+
+      const requestId = requestIdRef.current + 1;
+      requestIdRef.current = requestId;
+      lastScannedSignatureRef.current = signature;
+      setScanning(true);
+
+      const payload: CrcWorkerRequest = { requestId, frames };
+      worker.postMessage(payload);
+    }, CHECKSUM_SCAN_DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(handle);
+    };
+  }, [canScan, frames, signature]);
 
   const handleCopy = async (match: ChecksumMatch) => {
     const key = matchKey(match);
@@ -103,24 +134,26 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
         </div>
 
         <span className="text-xs font-mono px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-slate-300">
-          {scanning
-            ? 'Scanning…'
-            : durationMs !== null
-              ? `${matches.length} match${matches.length === 1 ? '' : 'es'} · ${durationMs.toFixed(2)} ms`
-              : 'Need ≥ 2 frames'}
+          {!canScan
+            ? 'Need ≥ 2 frames'
+            : scanning
+              ? 'Scanning…'
+              : durationMs !== null
+                ? `${visibleMatches.length} match${visibleMatches.length === 1 ? '' : 'es'} · ${durationMs.toFixed(2)} ms`
+                : 'Need ≥ 2 frames'}
         </span>
       </div>
 
-      {!scanning && frames.length >= 2 && matches.length === 0 && (
+      {canScan && !scanning && visibleMatches.length === 0 && durationMs !== null && (
         <p className="text-xs text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
           No standard trailing checksum matched every frame. Try checking whether the checksum uses a
           custom init/poly, covers a non-trailing offset, or differs on a noisy/partial frame.
         </p>
       )}
 
-      {matches.length > 0 && (
+      {visibleMatches.length > 0 && (
         <div className="space-y-2">
-          {matches.map((match) => {
+          {visibleMatches.map((match) => {
             const key = matchKey(match);
             const isSelected = activeMatch !== null && matchKey(activeMatch) === key;
             const outLabel =

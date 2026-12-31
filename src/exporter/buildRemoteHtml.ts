@@ -1,4 +1,7 @@
 import { type ChecksumAlgoId, CRC_PRESETS, type CrcSpec } from '../engine/checksums';
+import { formatHexBytes, parseHexFrame } from '../engine/hex';
+
+export { formatHexBytes };
 
 export type RemoteControlType = 'button' | 'slider' | 'toggle';
 export type PayloadEncoding = 'u8' | 'u16le' | 'u16be';
@@ -59,20 +62,66 @@ export function safeJsonForScript(value: unknown): string {
     .replace(/\u2029/g, '\\u2029');
 }
 
-export function parseHexTemplate(template: string): Uint8Array {
-  const clean = template.replace(/0x/gi, '').replace(/[^0-9a-fA-F]/g, '');
-  if (!clean || clean.length % 2 !== 0) return new Uint8Array(0);
-  const out = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
-  }
-  return out;
+export interface HexTemplateParseResult {
+  ok: boolean;
+  bytes: Uint8Array;
+  error: string | null;
 }
 
-export function formatHexBytes(bytes: Uint8Array): string {
-  return Array.from(bytes)
-    .map((b) => b.toString(16).toUpperCase().padStart(2, '0'))
-    .join(' ');
+export function parseHexTemplate(template: string): HexTemplateParseResult {
+  return parseHexFrame(template);
+}
+
+export function checksumFitsFrame(
+  checksum: RemoteChecksumConfig,
+  frameLength: number,
+): boolean {
+  const width = checksumWidthBytes(checksum.algoId);
+  return (
+    checksum.sliceStart >= 0 &&
+    checksum.sliceEnd > checksum.sliceStart &&
+    checksum.sliceEnd <= frameLength &&
+    checksum.outOffset >= 0 &&
+    checksum.outOffset + width <= frameLength
+  );
+}
+
+export function fitChecksumToFrame(
+  checksum: RemoteChecksumConfig,
+  frameLength: number,
+): RemoteChecksumConfig {
+  if (checksumFitsFrame(checksum, frameLength)) return checksum;
+  const width = checksumWidthBytes(checksum.algoId);
+  if (frameLength <= width) return checksum;
+  const outOffset = frameLength - width;
+  const sliceStart =
+    checksum.sliceStart >= 0 && checksum.sliceStart < outOffset ? checksum.sliceStart : 0;
+  return {
+    ...checksum,
+    sliceStart,
+    sliceEnd: outOffset,
+    outOffset,
+  };
+}
+
+export function validateRemoteControls(controls: RemoteControl[]): string[] {
+  const errors: string[] = [];
+  if (controls.length === 0) {
+    errors.push('Add at least one control before exporting.');
+  }
+  for (const control of controls) {
+    const parsed = parseHexTemplate(control.hexTemplate);
+    if (!parsed.ok) {
+      errors.push(`${control.label || control.id}: ${parsed.error}`);
+      continue;
+    }
+    if (control.checksum && !checksumFitsFrame(control.checksum, parsed.bytes.length)) {
+      errors.push(
+        `${control.label || control.id}: checksum offsets do not fit this ${parsed.bytes.length}-byte template.`,
+      );
+    }
+  }
+  return errors;
 }
 
 function getCrcSpecByAlgoId(algoId: ChecksumAlgoId): CrcSpec | null {
@@ -136,8 +185,9 @@ function computeSingleChecksumInWorkbench(data: Uint8Array, algoId: ChecksumAlgo
 }
 
 export function buildControlFrame(control: RemoteControl, value?: number): Uint8Array {
-  const bytes = parseHexTemplate(control.hexTemplate);
-  if (bytes.length === 0) return bytes;
+  const parsed = parseHexTemplate(control.hexTemplate);
+  if (!parsed.ok) return new Uint8Array(0);
+  const bytes = parsed.bytes.slice();
 
   if (value !== undefined && control.payloadOffset !== undefined) {
     const off = control.payloadOffset;
@@ -172,73 +222,26 @@ export function buildControlFrame(control: RemoteControl, value?: number): Uint8
   return bytes;
 }
 
-function generateSingleChecksumJs(algoId: ChecksumAlgoId | null): string {
-  if (!algoId) {
-    return 'function computeChecksum() { return 0; }';
-  }
-  if (algoId === 'xor8') {
-    return `function computeChecksum(d) {
-  var acc = 0;
-  for (var i = 0; i < d.length; i++) acc ^= d[i];
-  return acc & 0xff;
-}`;
-  }
-  if (algoId === 'sum8') {
-    return `function computeChecksum(d) {
-  var acc = 0;
-  for (var i = 0; i < d.length; i++) acc += d[i];
-  return acc & 0xff;
-}`;
-  }
-  if (algoId === 'twos8') {
-    return `function computeChecksum(d) {
-  var acc = 0;
-  for (var i = 0; i < d.length; i++) acc += d[i];
-  return (-acc) & 0xff;
-}`;
-  }
-  if (algoId === 'ones8') {
-    return `function computeChecksum(d) {
-  var acc = 0;
-  for (var i = 0; i < d.length; i++) acc += d[i];
-  return (~acc) & 0xff;
-}`;
-  }
-  if (algoId === 'sum16') {
-    return `function computeChecksum(d) {
-  var acc = 0;
-  for (var i = 0; i < d.length; i++) acc += d[i];
-  return acc & 0xffff;
-}`;
-  }
-  if (algoId === 'twos16') {
-    return `function computeChecksum(d) {
-  var acc = 0;
-  for (var i = 0; i < d.length; i++) acc += d[i];
-  return (-acc) & 0xffff;
-}`;
-  }
-  if (algoId === 'ones16') {
-    return `function computeChecksum(d) {
-  var acc = 0;
-  for (var i = 0; i < d.length; i++) acc += d[i];
-  return (~acc) & 0xffff;
-}`;
+function generateChecksumRuntimeJs(): string {
+  const crcSpecs: Record<string, Omit<CrcSpec, 'name'>> = {};
+  for (const spec of CRC_PRESETS) {
+    crcSpecs[`crc:${spec.name}`] = {
+      width: spec.width,
+      poly: spec.poly,
+      init: spec.init,
+      refIn: spec.refIn,
+      refOut: spec.refOut,
+      xorOut: spec.xorOut,
+    };
   }
 
-  const spec = getCrcSpecByAlgoId(algoId);
-  if (!spec) {
-    return 'function computeChecksum() { return 0; }';
-  }
-
-  return `var CRC_SPEC = ${safeJsonForScript({
-    width: spec.width,
-    poly: spec.poly,
-    init: spec.init,
-    refIn: spec.refIn,
-    refOut: spec.refOut,
-    xorOut: spec.xorOut,
-  })};
+  return `var CRC_SPECS = ${safeJsonForScript(crcSpecs)};
+function checksumWidthBytes(algoId) {
+  if (algoId === 'xor8' || algoId === 'sum8' || algoId === 'twos8' || algoId === 'ones8') return 1;
+  if (algoId === 'sum16' || algoId === 'twos16' || algoId === 'ones16') return 2;
+  var spec = CRC_SPECS[algoId];
+  return spec ? (spec.width / 8) : 1;
+}
 function reflectBits(val, bits) {
   var out = 0;
   for (var i = 0; i < bits; i++) {
@@ -247,8 +250,7 @@ function reflectBits(val, bits) {
   }
   return out >>> 0;
 }
-function computeChecksum(data) {
-  var s = CRC_SPEC;
+function computeCrc(data, s) {
   var mask = s.width === 32 ? 0xffffffff : (1 << s.width) - 1;
   var topBit = (1 << (s.width - 1)) >>> 0;
   var crc = s.init >>> 0;
@@ -262,16 +264,33 @@ function computeChecksum(data) {
   }
   if (s.refOut) crc = reflectBits(crc, s.width);
   return ((crc ^ s.xorOut) & mask) >>> 0;
+}
+function computeChecksum(algoId, d) {
+  if (!algoId || !d) return 0;
+  if (algoId === 'xor8') {
+    var xorAcc = 0;
+    for (var i = 0; i < d.length; i++) xorAcc ^= d[i];
+    return xorAcc & 0xff;
+  }
+  if (algoId === 'sum8' || algoId === 'twos8' || algoId === 'ones8' || algoId === 'sum16' || algoId === 'twos16' || algoId === 'ones16') {
+    var acc = 0;
+    for (var j = 0; j < d.length; j++) acc += d[j];
+    if (algoId === 'sum8') return acc & 0xff;
+    if (algoId === 'twos8') return (-acc) & 0xff;
+    if (algoId === 'ones8') return (~acc) & 0xff;
+    if (algoId === 'sum16') return acc & 0xffff;
+    if (algoId === 'twos16') return (-acc) & 0xffff;
+    return (~acc) & 0xffff;
+  }
+  var spec = CRC_SPECS[algoId];
+  return spec ? computeCrc(d, spec) : 0;
 }`;
 }
 
 export function buildRemoteHtml(profile: RemoteProfile): string {
   const safeTitle = escapeHtml(profile.title.trim() || 'Packet Rescue Remote');
-  const firstChecksumAlgo =
-    profile.controls.find((c) => c.checksum)?.checksum?.algoId ?? null;
-  const checksumWidth = firstChecksumAlgo ? checksumWidthBytes(firstChecksumAlgo) : 1;
 
-  // Normalize controls so the embedded script only contains the active checksum config.
+  // Keep each control's checksum rule so preview and the exported remote match.
   const embeddedProfile = {
     title: profile.title.trim() || 'Packet Rescue Remote',
     transport: profile.transport,
@@ -279,14 +298,13 @@ export function buildRemoteHtml(profile: RemoteProfile): string {
     serviceUuid: profile.serviceUuid.trim(),
     writeCharUuid: profile.writeCharUuid.trim(),
     notifyCharUuid: profile.notifyCharUuid.trim(),
-    checksumWidth,
     controls: profile.controls.map((c) => ({
       ...c,
-      checksum: c.checksum && c.checksum.algoId === firstChecksumAlgo ? c.checksum : null,
+      checksum: c.checksum ?? null,
     })),
   };
 
-  const checksumFnSource = generateSingleChecksumJs(firstChecksumAlgo);
+  const checksumFnSource = generateChecksumRuntimeJs();
 
   const transportJs =
     profile.transport === 'serial'
@@ -565,10 +583,24 @@ var PROFILE = ${safeJsonForScript(embeddedProfile)};
 ${checksumFnSource}
 
 function parseHex(str) {
-  var clean = String(str || '').replace(/0x/gi, '').replace(/[^0-9a-fA-F]/g, '');
-  if (!clean || clean.length % 2 !== 0) return new Uint8Array(0);
-  var out = new Uint8Array(clean.length / 2);
-  for (var i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  var trimmed = String(str || '').trim();
+  if (!trimmed) return new Uint8Array(0);
+  var tokens = trimmed.split(/[\\s,;:|]+/).filter(Boolean);
+  var bytes = [];
+  for (var t = 0; t < tokens.length; t++) {
+    var token = tokens[t];
+    var hasPrefix = /^0x/i.test(token);
+    var hex = hasPrefix ? token.slice(2) : token;
+    if (!hex || !/^[0-9a-fA-F]+$/.test(hex)) return new Uint8Array(0);
+    if (hasPrefix && hex.length === 1) {
+      bytes.push(parseInt(hex, 16));
+      continue;
+    }
+    if (hex.length % 2 !== 0) return new Uint8Array(0);
+    for (var j = 0; j < hex.length; j += 2) bytes.push(parseInt(hex.slice(j, j + 2), 16));
+  }
+  var out = new Uint8Array(bytes.length);
+  for (var k = 0; k < bytes.length; k++) out[k] = bytes[k];
   return out;
 }
 function toHex(bytes) {
@@ -592,9 +624,9 @@ function buildFrame(ctrl, value) {
   }
   if (ctrl.checksum) {
     var cs = ctrl.checksum;
-    var w = PROFILE.checksumWidth || 1;
+    var w = checksumWidthBytes(cs.algoId);
     if (cs.sliceStart >= 0 && cs.sliceEnd > cs.sliceStart && cs.sliceEnd <= bytes.length && cs.outOffset + w <= bytes.length) {
-      var val = computeChecksum(bytes.subarray(cs.sliceStart, cs.sliceEnd));
+      var val = computeChecksum(cs.algoId, bytes.subarray(cs.sliceStart, cs.sliceEnd));
       var view = new DataView(bytes.buffer, bytes.byteOffset + cs.outOffset, w);
       if (w === 1) view.setUint8(0, val & 0xff);
       else if (w === 2) view.setUint16(0, val & 0xffff, cs.endian === 'LE');
