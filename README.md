@@ -23,6 +23,7 @@ No hardware is required for this path. Keyboard: `←` `→` to move bytes, `1` 
 
 - Action A vs Action B byte diff with static / changed / counter / tail roles
 - Protocol findings card with copyable lab notes
+- Fluid workbench motion, sticky section nav, and reduced-motion support
 - Multi-byte inspector with endianness, signed values, ASCII, and linear scaling
 - Checksum and CRC solver (XOR, sums, complements, and 14 CRC presets) in a Web Worker
 - Four built-in captures: LED XOR, scooter telemetry, Modbus RTU, BLE thermometer

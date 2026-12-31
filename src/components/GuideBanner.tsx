@@ -6,9 +6,10 @@ interface GuideBannerProps {
 
 export function GuideBanner({ sampleName, selectedOffset, onDismiss }: GuideBannerProps) {
   const step = selectedOffset === null ? 1 : 2;
+  const progress = step === 1 ? 34 : 78;
 
   return (
-    <section className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-4 space-y-2">
+    <section className="panel rounded-xl border border-sky-500/30 bg-sky-500/10 p-4 space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-sky-100">60-second demo · {sampleName}</h2>
@@ -24,6 +25,9 @@ export function GuideBanner({ sampleName, selectedOffset, onDismiss }: GuideBann
         >
           Dismiss
         </button>
+      </div>
+      <div className="guide-progress" aria-hidden="true">
+        <span style={{ width: `${progress}%` }} />
       </div>
       <ol className="text-xs text-slate-200 space-y-1 list-decimal list-inside">
         <li className={step === 1 ? 'text-white font-medium' : 'text-slate-400'}>

@@ -238,7 +238,7 @@ export function RemoteBuilder({
   };
 
   return (
-    <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
+    <section id="remote" className="panel panel-delay-4 rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
@@ -628,7 +628,12 @@ export function RemoteBuilder({
             })}
           </div>
 
-          <div className="rounded-md bg-slate-900 border border-slate-800 px-2.5 py-2 font-mono text-xs">
+          <div
+            key={lastPreviewTx ?? 'idle'}
+            className={`rounded-md bg-slate-900 border border-slate-800 px-2.5 py-2 font-mono text-xs ${
+              lastPreviewTx ? 'tx-flash' : ''
+            }`}
+          >
             <span className="text-slate-500 mr-2">TX:</span>
             <span className="text-emerald-300 break-all">
               {lastPreviewTx ?? 'Click a button or drag a slider to preview'}

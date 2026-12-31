@@ -128,7 +128,7 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
   };
 
   return (
-    <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+    <section id="checksum" className="panel panel-delay-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
@@ -139,7 +139,11 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
           </p>
         </div>
 
-        <span className="text-xs font-mono px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-slate-300">
+        <span
+          className={`scan-pill text-xs font-mono px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-slate-300 ${
+            scanning || (canScan && !resultsAreCurrent) ? 'is-scanning' : ''
+          }`}
+        >
           {!canScan
             ? 'Need ≥ 2 frames'
             : scanning || !resultsAreCurrent
@@ -170,7 +174,7 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
             return (
               <div
                 key={key}
-                className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border px-3 py-2.5 transition ${
+                className={`panel flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border px-3 py-2.5 ${
                   isSelected
                     ? 'bg-violet-500/10 border-violet-400/60'
                     : 'bg-slate-950 border-slate-800 hover:border-slate-700'

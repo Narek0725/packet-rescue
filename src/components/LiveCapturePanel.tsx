@@ -306,7 +306,7 @@ export function LiveCapturePanel({
   const recentLog = packets.slice(-40).reverse();
 
   return (
-    <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
+    <section className="panel rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
@@ -655,7 +655,7 @@ export function LiveCapturePanel({
                 recentLog.map((pkt) => (
                   <div
                     key={pkt.id}
-                    className="flex items-center gap-2 text-slate-300 border-b border-slate-900 pb-0.5"
+                    className="packet-in flex items-center gap-2 text-slate-300 border-b border-slate-900 pb-0.5"
                   >
                     <span
                       className={`px-1.5 py-0.2 rounded text-[10px] font-sans font-semibold ${
