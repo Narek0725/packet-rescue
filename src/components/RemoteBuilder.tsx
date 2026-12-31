@@ -241,6 +241,7 @@ export function RemoteBuilder({
     <section id="remote" className="panel panel-delay-4 rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
+          <p className="coach-kicker">Step 5 · Build a remote</p>
           <h2 className="text-sm font-semibold text-slate-100">
             Remote builder
           </h2>

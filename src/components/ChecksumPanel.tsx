@@ -131,6 +131,7 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
     <section id="checksum" className="panel panel-delay-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
+          <p className="coach-kicker">Step 4 · Find the checksum</p>
           <h2 className="text-sm font-semibold text-slate-100">
             Checksum finder
           </h2>
