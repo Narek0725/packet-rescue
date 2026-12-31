@@ -43,8 +43,8 @@ export function SampleCards({
   liveActive,
 }: SampleCardsProps) {
   return (
-    <section id="capture" className="space-y-2">
-      <p className="coach-kicker">Switch capture</p>
+    <section id="capture" className="sample-switch">
+      <p className="wb-kicker">Switch capture</p>
       <div className="sample-strip" role="list">
         {SAMPLES.map((sample) => {
           const plain = PLAIN[sample.id];
@@ -54,29 +54,38 @@ export function SampleCards({
               key={sample.id}
               type="button"
               role="listitem"
+              aria-pressed={active}
               title={plain?.learn ?? sample.description}
               onClick={() => onSample(sample.id)}
-              className={`sample-chip ${active ? 'is-active' : ''}`}
+              className={`sample-choice ${active ? 'is-active' : ''}`}
             >
-              {plain?.title ?? sample.name}
+              <span className="sample-kicker">{plain?.kicker ?? sample.name}</span>
+              <strong>{plain?.title ?? sample.name}</strong>
+              <span>{plain?.learn ?? sample.description}</span>
             </button>
           );
         })}
         <button
           type="button"
           role="listitem"
+          aria-pressed={customActive}
           onClick={onCustom}
-          className={`sample-chip ${customActive ? 'is-active' : ''}`}
+          className={`sample-choice ${customActive ? 'is-active' : ''}`}
         >
-          Paste hex
+          <span className="sample-kicker">Your frames</span>
+          <strong>Paste hex</strong>
+          <span>Paste or import Action A and Action B from a log.</span>
         </button>
         <button
           type="button"
           role="listitem"
+          aria-pressed={liveActive}
           onClick={onLive}
-          className={`sample-chip ${liveActive ? 'is-active' : ''}`}
+          className={`sample-choice ${liveActive ? 'is-active' : ''}`}
         >
-          Live gadget
+          <span className="sample-kicker">Hardware</span>
+          <strong>Live gadget</strong>
+          <span>Capture Serial or Bluetooth frames in this browser.</span>
         </button>
       </div>
     </section>

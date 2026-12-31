@@ -306,13 +306,14 @@ export function LiveCapturePanel({
   const recentLog = packets.slice(-40).reverse();
 
   return (
-    <section id="live-capture" className="panel rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
+    <section id="live-capture" className="panel live-panel space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-slate-100">
-            Live Device Capture (Web Serial / Web Bluetooth)
+          <p className="wb-kicker">Live gadget</p>
+          <h2 className="text-base font-medium tracking-tight">
+            Capture from Serial or Bluetooth
           </h2>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs wb-muted">
             Connect directly in the browser with zero drivers, servers, or cloud relays.
           </p>
         </div>

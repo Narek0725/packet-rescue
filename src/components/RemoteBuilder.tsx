@@ -243,14 +243,14 @@ export function RemoteBuilder({
   };
 
   return (
-    <section id="remote" className="panel panel-delay-4 rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
+    <section id="remote" className="panel remote-panel panel-delay-4 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <p className="coach-kicker">Step 5 · Build a remote</p>
-          <h2 className="text-sm font-semibold text-slate-100">
+          <p className="wb-kicker">Step 5 · Build a remote</p>
+          <h2 className="text-base font-medium tracking-tight">
             Remote builder
           </h2>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs wb-muted">
             Turn the bytes you found into buttons and sliders. Download one offline HTML remote.
             Each control keeps its own checksum rule, matching the live preview.
           </p>
@@ -259,14 +259,14 @@ export function RemoteBuilder({
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handlePrefill}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-950 text-sky-300 border border-sky-500/40 hover:border-sky-400 cursor-pointer"
+            className="wb-btn"
           >
             Prefill from current sample/capture
           </button>
           <button
             onClick={handleDownload}
             disabled={!canExport}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-400 text-slate-950 hover:bg-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            className="wb-btn-primary disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {canExport ? 'Download remote.html' : 'Download blocked'}
           </button>

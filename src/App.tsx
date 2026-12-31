@@ -39,23 +39,23 @@ import { resolveSampleRequest } from './engine/sampleUrl';
 const ROLE_STYLES: Record<ByteRole, { label: string; cell: string; badge: string }> = {
   static: {
     label: 'Same both times',
-    cell: 'text-slate-500 border-slate-800/70 bg-slate-900/30',
-    badge: 'bg-slate-800 text-slate-400',
+    cell: 'byte-static',
+    badge: 'role-badge role-static',
   },
   changed: {
     label: 'Changed · likely the value',
-    cell: 'text-amber-200 border-amber-500/50 bg-amber-500/15 font-semibold',
-    badge: 'bg-amber-500/20 text-amber-300 border border-amber-500/40',
+    cell: 'byte-changed',
+    badge: 'role-badge role-changed',
   },
   counter: {
     label: 'Counter · goes up each message',
-    cell: 'text-cyan-200 border-cyan-500/50 border-dashed bg-cyan-500/10',
-    badge: 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40',
+    cell: 'byte-counter',
+    badge: 'role-badge role-counter',
   },
   tail: {
     label: 'Tail · usually the checksum',
-    cell: 'text-violet-200 border-violet-500/50 bg-violet-500/15 font-semibold',
-    badge: 'bg-violet-500/20 text-violet-300 border border-violet-500/40',
+    cell: 'byte-tail',
+    badge: 'role-badge role-tail',
   },
 };
 
@@ -118,7 +118,7 @@ function PacketTicker({ frames }: { frames: string[] }) {
         {loop.map((frame, index) => (
           <span
             key={`${frame}-${index}`}
-            className="font-mono text-[11px] text-slate-500 px-2 py-1 rounded-full border border-slate-200 bg-white/80"
+            className="font-mono text-[11px] px-2 py-1 rounded-full border"
           >
             {frame}
           </span>
@@ -153,6 +153,7 @@ export default function App() {
   const [seenCaptureIdentity, setSeenCaptureIdentity] = useState('');
   const [recordedLogActive, setRecordedLogActive] = useState(false);
   const [activeChecksum, setActiveChecksum] = useState<ChecksumMatch | null>(null);
+  const [scanMatches, setScanMatches] = useState<ChecksumMatch[]>([]);
   const [span, setSpan] = useState<ByteSpan>(1);
   const [scaleInput, setScaleInput] = useState('1');
   const [offsetInput, setOffsetInput] = useState('0');
@@ -297,9 +298,10 @@ export default function App() {
   };
 
   const report = useMemo(() => analyzeDiff(packets), [packets]);
+  const resolvedChecksum = activeChecksum ?? scanMatches[0] ?? null;
   const findings = useMemo(
-    () => buildProtocolFindings(report, activeChecksum),
-    [report, activeChecksum],
+    () => buildProtocolFindings(report, resolvedChecksum),
+    [report, resolvedChecksum],
   );
   const alignedFrames = useMemo(
     () => (report ? [...report.packetsA, ...report.packetsB].map((p) => p.bytes) : []),
@@ -335,14 +337,14 @@ export default function App() {
     selectedOffset !== null && index >= selectedOffset && index < selectedOffset + effectiveSpan;
 
   const isInChecksumInput = (index: number) =>
-    activeChecksum !== null &&
-    index >= activeChecksum.sliceStart &&
-    index < activeChecksum.sliceEnd;
+    resolvedChecksum !== null &&
+    index >= resolvedChecksum.sliceStart &&
+    index < resolvedChecksum.sliceEnd;
 
   const isInChecksumOutput = (index: number) =>
-    activeChecksum !== null &&
-    index >= activeChecksum.outOffset &&
-    index < activeChecksum.outOffset + activeChecksum.widthBytes;
+    resolvedChecksum !== null &&
+    index >= resolvedChecksum.outOffset &&
+    index < resolvedChecksum.outOffset + resolvedChecksum.widthBytes;
 
   const selectedUniqueRoles: ByteRole[] = useMemo(() => {
     if (!report || selectedOffset === null) return [];
@@ -609,8 +611,8 @@ export default function App() {
             changedIndex={changedColumn?.index ?? selectedOffset}
             valueA={toSpecHex(changedColumn?.valuesA[0])}
             valueB={toSpecHex(changedColumn?.valuesB[0])}
-            checksumName={activeChecksum?.name ?? null}
-            checksumOffset={activeChecksum?.outOffset ?? null}
+            checksumName={resolvedChecksum?.name ?? null}
+            checksumOffset={resolvedChecksum?.outOffset ?? null}
             checksumReady={checksumSettled}
             beat={theaterBeat}
             onChanged={() => {
@@ -629,8 +631,8 @@ export default function App() {
             bytesA={decodeBytesA}
             bytesB={decodeBytesB}
             columns={report?.columns ?? []}
-            checksumName={activeChecksum?.name ?? null}
-            checksumOffset={activeChecksum?.outOffset ?? null}
+            checksumName={resolvedChecksum?.name ?? null}
+            checksumOffset={resolvedChecksum?.outOffset ?? null}
             checksumReady={checksumSettled}
             identity={captureIdentity}
             onBeat={setTheaterBeat}
@@ -642,11 +644,12 @@ export default function App() {
         </div>
       </section>
 
-      <main id="workbench" className="max-w-6xl mx-auto px-4 sm:px-6 pb-8">
-        <div className="workbench-stage rounded-[2rem] p-4 sm:p-5 space-y-3">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold text-white">Live workbench</h2>
-          <p className="text-sm text-slate-300">
+      <main id="workbench" className="workbench-shell">
+        <div className="workbench-stage">
+        <div className="wb-head">
+          <p className="wb-kicker">Live workbench</p>
+          <h2>Inspect the same decode, byte by byte.</h2>
+          <p>
             {sourceMode === 'sample'
               ? `${activeSample.name} is loaded. The changed byte is selected.`
               : sourceMode === 'live'
@@ -656,14 +659,14 @@ export default function App() {
                   : 'Paste Action A and Action B, then analyze the frames.'}
           </p>
           {unknownSample && (
-            <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/40 rounded-lg px-3 py-2">
+            <p className="wb-alert wb-alert-warn">
               Unknown sample “{unknownSample}”. Showing LED lights.
             </p>
           )}
         </div>
 
         {sessionError && (
-          <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/40 rounded-lg px-3 py-2">
+          <p className="wb-alert wb-alert-error">
             {sessionError}
           </p>
         )}
@@ -695,13 +698,14 @@ export default function App() {
           }}
         />
 
+        <div className="wb-capture" key={captureIdentity}>
         {report && decodeBytesA.length > 0 && decodeBytesB.length > 0 && (
           <DecodeVerdict
             actionA={labelA}
             actionB={labelB}
             columns={report.columns}
             selectedOffset={selectedOffset}
-            checksum={activeChecksum}
+            checksum={resolvedChecksum}
             checksumReady={checksumSettled}
             onSelect={(offset) => setSelectedOffset(offset)}
           />
@@ -719,6 +723,7 @@ export default function App() {
             onPlayDone={() => setSelectedOffset(firstInterestingOffset)}
           />
         )}
+        </div>
 
         <GadgetProof
           recordedActive={recordedLogActive}
@@ -756,12 +761,13 @@ export default function App() {
 
         {/* Custom Import Panel */}
         {sourceMode === 'custom' && (
-          <section className="panel rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
+          <section className="panel import-panel space-y-4">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-slate-100">
-                Paste or Load Hex Frames (Local Only)
+              <p className="wb-kicker">Paste or import</p>
+              <h2 className="text-lg font-medium tracking-tight">
+                Paste or load hex frames
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs wb-muted">
                 One frame per line. Spaces, commas, semicolons, <code className="font-mono">0x</code>{' '}
                 prefixes, serial timestamps, <code className="font-mono">RX</code> prefixes, and{' '}
                 <code className="font-mono">#</code> / <code className="font-mono">//</code> comments
@@ -772,8 +778,8 @@ export default function App() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-sky-300">Action A Frames</label>
-                  <label className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer underline">
+                  <label className="text-xs font-medium byte-label-a">Action A Frames</label>
+                  <label className="text-xs wb-muted cursor-pointer underline">
                     Load file
                     <input
                       type="file"
@@ -789,10 +795,10 @@ export default function App() {
                   rows={5}
                   spellCheck={false}
                   placeholder="AA 03 00 00 55 FC"
-                  className="w-full rounded-lg bg-slate-950 border border-slate-800 p-3 font-mono text-xs text-slate-200 focus:outline-none focus:border-sky-500/60"
+                  className="w-full rounded-2xl p-3 font-mono text-xs"
                 />
                 {importErrorsA.length > 0 && (
-                  <ul className="text-xs text-rose-300 space-y-0.5">
+                  <ul className="text-xs text-rose-700 space-y-0.5">
                     {importErrorsA.map((err, idx) => (
                       <li key={idx}>{err}</li>
                     ))}
@@ -802,8 +808,8 @@ export default function App() {
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-orange-300">Action B Frames</label>
-                  <label className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer underline">
+                  <label className="text-xs font-medium byte-label-b">Action B Frames</label>
+                  <label className="text-xs wb-muted cursor-pointer underline">
                     Load file
                     <input
                       type="file"
@@ -819,10 +825,10 @@ export default function App() {
                   rows={5}
                   spellCheck={false}
                   placeholder="AA 03 80 00 55 7C"
-                  className="w-full rounded-lg bg-slate-950 border border-slate-800 p-3 font-mono text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+                  className="w-full rounded-2xl p-3 font-mono text-xs"
                 />
                 {importErrorsB.length > 0 && (
-                  <ul className="text-xs text-rose-300 space-y-0.5">
+                  <ul className="text-xs text-rose-700 space-y-0.5">
                     {importErrorsB.map((err, idx) => (
                       <li key={idx}>{err}</li>
                     ))}
@@ -834,7 +840,7 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 onClick={handleAnalyzeCustom}
-                className="px-4 py-2 rounded-lg text-sm font-medium bg-emerald-400 text-slate-950 hover:bg-emerald-300 transition cursor-pointer"
+                className="wb-btn-primary"
               >
                 Analyze Frames
               </button>
@@ -845,7 +851,7 @@ export default function App() {
                   setCapturedPackets([]);
                   setSelectedOffset(null);
                 }}
-                className="px-3 py-2 rounded-lg text-sm text-slate-400 hover:text-slate-200 border border-slate-800 cursor-pointer"
+                className="wb-btn"
               >
                 Clear
               </button>
@@ -862,26 +868,26 @@ export default function App() {
           role={selectedColumn?.role ?? null}
           valueA={selectedColumn?.valuesA[0] ?? null}
           valueB={selectedColumn?.valuesB[0] ?? null}
-          checksumName={activeChecksum?.name ?? null}
+          checksumName={resolvedChecksum?.name ?? null}
           onInspect={() => setSelectedOffset(firstInterestingOffset)}
         />
 
         {/* Description + Legend */}
-        <section className="panel panel-delay-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
+        <section className="panel wb-legend panel-delay-2">
           <div className="space-y-1">
-            <p className="coach-kicker">Step 3 · Read the colored bytes</p>
-            <h3 className="text-lg font-semibold text-white">Every row is one message. Every column is one byte.</h3>
+            <p className="wb-kicker">Step 3 · Read the colored bytes</p>
+            <h3>Every row is one message. Every column is one byte.</h3>
           </div>
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1">
-            <p className="text-sm text-slate-200">
+            <p className="text-sm wb-copy">
               {sourceMode === 'sample'
                 ? activeSample.description
                 : report
                   ? `Aligned ${report.packetsA.length + report.packetsB.length} frame(s) at ${report.frameLength} bytes.`
                   : 'Paste frames above and click Analyze Frames to diff bytes.'}
             </p>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs wb-muted">
               Click any byte below. Gray stayed the same, amber changed, cyan counts up, violet is usually the checksum.
               Then switch span to 1, 2, or 4 bytes if you want endianness and scaling.
             </p>
@@ -889,7 +895,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSelectedOffset(firstInterestingOffset)}
-                className="mt-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-400 text-slate-950 hover:bg-emerald-300 cursor-pointer"
+                className="wb-btn-primary mt-2"
               >
                 Inspect first changed byte
               </button>
@@ -910,25 +916,25 @@ export default function App() {
 
         {/* Alignment Warnings */}
         {sourceMode === 'live' && capturedPackets.length >= LIVE_CAPTURE_PACKET_CAP && (
-          <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+          <p className="wb-alert wb-alert-warn">
             Live capture keeps the latest {LIVE_CAPTURE_PACKET_CAP} frames so long sessions stay
             responsive. Older packets are dropped first.
           </p>
         )}
         {report && report.skippedCount > 0 && (
-          <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+          <p className="wb-alert wb-alert-warn">
             Skipped {report.skippedCount} frame(s) whose length did not match the dominant{' '}
             {report.frameLength}-byte frame length.
           </p>
         )}
         {report && (report.packetsA.length === 0 || report.packetsB.length === 0) && (
-          <p className="text-xs text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-3 py-2">
+          <p className="wb-alert wb-alert-info">
             Add frames to both Action A and Action B to highlight cross-action differences.
           </p>
         )}
 
         <div className="space-y-2">
-          <p className="text-xs text-slate-400">Messages in this capture</p>
+          <p className="text-xs wb-muted">Messages in this capture</p>
           <PacketTicker frames={tickerFrames} />
         </div>
 
@@ -937,12 +943,12 @@ export default function App() {
           <section
             id="diff"
             key={`${sourceMode}-${sampleId}-${report.frameLength}`}
-            className="panel panel-delay-2 rounded-xl border border-slate-800 bg-slate-900/40 overflow-x-auto"
+            className="panel byte-matrix panel-delay-2"
           >
-            <p className="md:hidden px-4 pt-3 text-xs text-slate-400">Swipe sideways to see every byte.</p>
+            <p className="md:hidden px-4 pt-3 text-xs wb-muted">Swipe sideways to see every byte.</p>
             <table className="w-full text-left border-collapse font-mono text-sm">
               <thead>
-                <tr className="border-b border-slate-800 text-xs text-slate-400">
+                <tr className="border-b text-xs byte-head">
                   <th className="py-3 px-4 w-44 font-sans font-medium">Group / Frame</th>
                   {report.columns.map((col) => {
                     const selected = isInSelection(col.index);
@@ -962,34 +968,20 @@ export default function App() {
                           }
                           title={
                             inChecksumOut
-                              ? `Checksum output (${activeChecksum?.name})`
+                              ? `Checksum output (${resolvedChecksum?.name})`
                               : inChecksumIn
-                                ? `Checksum input (${activeChecksum?.name})`
+                                ? `Checksum input (${resolvedChecksum?.name})`
                                 : `Offset ${col.index}`
                           }
-                          className={`byte-cell w-12 py-1 rounded-md cursor-pointer border ${
-                            selected ? 'is-selected ' : ''
-                          }${
-                            selected
-                              ? 'bg-white text-slate-950 border-white font-bold'
-                              : inChecksumOut
-                                ? 'bg-violet-500/25 text-violet-200 border-violet-400/70'
-                                : inChecksumIn
-                                  ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/50'
-                                  : 'hover:bg-slate-800 border-transparent text-slate-400'
+                          className={`byte-cell byte-offset w-12 py-1 rounded-xl cursor-pointer border ${
+                            selected ? 'is-selected is-selected-offset' : ''
+                          } ${inChecksumOut ? 'is-checksum-out' : ''} ${
+                            inChecksumIn && !inChecksumOut ? 'is-checksum-in' : ''
                           }`}
                         >
                           [{col.index}]
                           {(inChecksumIn || inChecksumOut) && (
-                            <span
-                              className={`block text-[9px] leading-tight font-sans font-semibold tracking-wider uppercase ${
-                                selected
-                                  ? 'text-slate-700'
-                                  : inChecksumOut
-                                    ? 'text-violet-300'
-                                    : 'text-emerald-300'
-                              }`}
-                            >
+                            <span className="block text-[9px] leading-tight font-sans font-semibold tracking-wider uppercase">
                               {inChecksumOut ? 'CHK' : 'IN'}
                             </span>
                           )}
@@ -999,15 +991,15 @@ export default function App() {
                   })}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody>
                 {report.packetsA.map((pkt, rowIdx) => (
                   <tr
                     key={pkt.id}
-                    className="frame-row hover:bg-slate-800/30"
+                    className="frame-row"
                     style={{ ['--row' as string]: rowIdx }}
                   >
-                    <td className="py-2.5 px-4 font-sans text-xs text-sky-300">
-                      A #{rowIdx + 1} <span className="text-slate-500">· {labelA}</span>
+                    <td className="py-2.5 px-4 font-sans text-xs byte-label-a">
+                      A #{rowIdx + 1} <span className="wb-muted">· {labelA}</span>
                     </td>
                     {report.columns.map((col) => {
                       const selected = isInSelection(col.index);
@@ -1024,9 +1016,9 @@ export default function App() {
                               setSelectedOffset(selectedOffset === col.index ? null : col.index)
                             }
                             aria-label={`Action A frame ${rowIdx + 1}, byte ${col.index}, ${toHex(pkt.bytes[col.index])}`}
-                            className={`byte-cell w-12 py-1.5 rounded-md border cursor-pointer ${
+                            className={`byte-cell w-12 py-1.5 rounded-xl border cursor-pointer ${
                               ROLE_STYLES[col.role].cell
-                            } ${selected ? 'is-selected ring-2 ring-white/80' : ''} ${
+                            } ${selected ? 'is-selected' : ''} ${
                               col.role === 'changed' || col.role === 'tail' ? 'is-hot' : ''
                             }`}
                           >
@@ -1041,11 +1033,11 @@ export default function App() {
                 {report.packetsB.map((pkt, rowIdx) => (
                   <tr
                     key={pkt.id}
-                    className="frame-row hover:bg-slate-800/30"
+                    className="frame-row"
                     style={{ ['--row' as string]: report.packetsA.length + rowIdx }}
                   >
-                    <td className="py-2.5 px-4 font-sans text-xs text-orange-300">
-                      B #{rowIdx + 1} <span className="text-slate-500">· {labelB}</span>
+                    <td className="py-2.5 px-4 font-sans text-xs byte-label-b">
+                      B #{rowIdx + 1} <span className="wb-muted">· {labelB}</span>
                     </td>
                     {report.columns.map((col) => {
                       const selected = isInSelection(col.index);
@@ -1062,9 +1054,9 @@ export default function App() {
                               setSelectedOffset(selectedOffset === col.index ? null : col.index)
                             }
                             aria-label={`Action B frame ${rowIdx + 1}, byte ${col.index}, ${toHex(pkt.bytes[col.index])}`}
-                            className={`byte-cell w-12 py-1.5 rounded-md border cursor-pointer ${
+                            className={`byte-cell w-12 py-1.5 rounded-xl border cursor-pointer ${
                               ROLE_STYLES[col.role].cell
-                            } ${selected ? 'is-selected ring-2 ring-white/80' : ''} ${
+                            } ${selected ? 'is-selected' : ''} ${
                               col.role === 'changed' || col.role === 'tail' ? 'is-hot' : ''
                             }`}
                           >
@@ -1081,10 +1073,10 @@ export default function App() {
         ) : (
           <section
             id="diff"
-            className="panel rounded-xl border border-dashed border-slate-700 bg-slate-900/40 p-6 text-center space-y-2"
+            className="panel p-6 text-center space-y-2"
           >
-            <p className="text-sm text-slate-200">No aligned frames yet</p>
-            <p className="text-xs text-slate-400">
+            <p className="text-sm">No aligned frames yet</p>
+            <p className="text-xs wb-muted">
               Paste Action A and Action B frames, or start a live capture, then analyze to light up
               the byte matrix.
             </p>
@@ -1094,9 +1086,10 @@ export default function App() {
         {/* Checksum & CRC Solver */}
         <ChecksumPanel
           frames={alignedFrames}
-          activeMatch={activeChecksum}
+          activeMatch={activeChecksum ?? resolvedChecksum}
           onSelectMatch={setActiveChecksum}
           onScanSettled={setChecksumSettled}
+          onMatchesChange={setScanMatches}
         />
 
         {findings && (
@@ -1107,7 +1100,7 @@ export default function App() {
         {report && selectedCol && selectedOffset !== null ? (
           <section
             id="inspector"
-            className="panel rounded-xl border border-slate-700 bg-slate-900 p-5 space-y-5"
+            className="panel inspector-panel space-y-5"
           >
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
               <div className="flex flex-wrap items-center gap-3">
@@ -1132,7 +1125,7 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-slate-400 mr-1">Span:</span>
+                <span className="text-xs wb-muted mr-1">Span:</span>
                 {([1, 2, 4] as const).map((s) => {
                   const disabled = selectedOffset + s > report.frameLength;
                   const active = effectiveSpan === s;
@@ -1141,12 +1134,8 @@ export default function App() {
                       key={s}
                       disabled={disabled}
                       onClick={() => setSpan(s)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-mono border transition ${
-                        active
-                          ? 'bg-white text-slate-950 border-white font-bold cursor-pointer'
-                          : disabled
-                            ? 'bg-slate-950 text-slate-600 border-slate-800 cursor-not-allowed'
-                            : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500 cursor-pointer'
+                      className={`wb-btn font-mono ${
+                        active ? 'wb-btn-primary' : disabled ? 'opacity-40 cursor-not-allowed' : ''
                       }`}
                     >
                       {s}B
@@ -1157,40 +1146,40 @@ export default function App() {
             </div>
 
             {/* Linear Scaling Controls */}
-            <div className="flex flex-wrap items-end gap-3 rounded-lg bg-slate-950 border border-slate-800 p-3">
-              <span className="text-xs text-slate-400 pb-1.5 font-mono">
+            <div className="flex flex-wrap items-end gap-3 rounded-2xl border p-3">
+              <span className="text-xs wb-muted pb-1.5 font-mono">
                 value = raw × scale + offset
               </span>
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
+              <label className="flex flex-col gap-1 text-xs wb-muted">
                 Scale
                 <input
                   type="text"
                   value={scaleInput}
                   onChange={(e) => setScaleInput(e.target.value)}
-                  className={`w-24 rounded-md bg-slate-900 border px-2 py-1 font-mono text-xs text-slate-100 focus:outline-none ${
-                    scaleState.valid ? 'border-slate-700' : 'border-rose-500'
+                  className={`w-24 px-2 py-1 font-mono text-xs ${
+                    scaleState.valid ? '' : 'border-rose-500'
                   }`}
                 />
               </label>
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
+              <label className="flex flex-col gap-1 text-xs wb-muted">
                 Offset
                 <input
                   type="text"
                   value={offsetInput}
                   onChange={(e) => setOffsetInput(e.target.value)}
-                  className={`w-24 rounded-md bg-slate-900 border px-2 py-1 font-mono text-xs text-slate-100 focus:outline-none ${
-                    offsetState.valid ? 'border-slate-700' : 'border-rose-500'
+                  className={`w-24 px-2 py-1 font-mono text-xs ${
+                    offsetState.valid ? '' : 'border-rose-500'
                   }`}
                 />
               </label>
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
+              <label className="flex flex-col gap-1 text-xs wb-muted">
                 Unit
                 <input
                   type="text"
                   value={unitInput}
                   onChange={(e) => setUnitInput(e.target.value)}
                   placeholder="km/h, °C, V"
-                  className="w-28 rounded-md bg-slate-900 border border-slate-700 px-2 py-1 font-mono text-xs text-slate-100 focus:outline-none"
+                  className="w-28 px-2 py-1 font-mono text-xs"
                 />
               </label>
               {showScaled && (
@@ -1200,7 +1189,7 @@ export default function App() {
                     setOffsetInput('0');
                     setUnitInput('');
                   }}
-                  className="text-xs text-slate-400 hover:text-slate-200 underline pb-1.5 cursor-pointer"
+                  className="text-xs wb-muted underline pb-1.5 cursor-pointer"
                 >
                   Reset
                 </button>
@@ -1209,31 +1198,28 @@ export default function App() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-mono text-xs">
               {[
-                { title: `Action A · ${labelA}`, color: 'text-sky-300', slices: slicesA },
-                { title: `Action B · ${labelB}`, color: 'text-orange-300', slices: slicesB },
+                { title: `Action A · ${labelA}`, color: 'byte-label-a', slices: slicesA },
+                { title: `Action B · ${labelB}`, color: 'byte-label-b', slices: slicesB },
               ].map((group) => (
                 <div
                   key={group.title}
-                  className="rounded-lg bg-slate-950 border border-slate-800 p-3 space-y-3"
+                  className="inspector-group space-y-3"
                 >
                   <div className={`font-sans font-medium ${group.color}`}>{group.title}</div>
                   {group.slices.length === 0 ? (
-                    <p className="text-slate-500 font-sans">No frames in this group.</p>
+                    <p className="wb-muted font-sans">No frames in this group.</p>
                   ) : (
                     group.slices.map((slice) => {
                       const decoded = decodeSlice(slice, 0, effectiveSpan);
                       return (
-                        <div
-                          key={sliceHex(slice)}
-                          className="border-t border-slate-800/80 pt-2.5 first:border-t-0 first:pt-0 space-y-1.5"
-                        >
-                          <div className="flex items-center justify-between text-slate-200">
+                        <div key={sliceHex(slice)} className="inspector-slice">
+                          <div className="inspector-hex">
                             <span>0x{sliceHex(slice)}</span>
                             {effectiveSpan === 1 && (
-                              <span className="text-slate-500">0b{toBin(slice[0])}</span>
+                              <span className="wb-muted">0b{toBin(slice[0])}</span>
                             )}
                           </div>
-                          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-slate-400">
+                          <div className="inspector-fields">
                             {decoded.map((field) => {
                               const scaled =
                                 showScaled && field.numericValue !== null
@@ -1242,14 +1228,14 @@ export default function App() {
                                     )
                                   : null;
                               return (
-                                <div key={field.label} className="flex justify-between gap-2">
-                                  <span className="text-slate-500">{field.label}</span>
-                                  <span className="text-slate-200 text-right">
+                                <div key={field.label} className="inspector-field">
+                                  <span className="wb-muted">{field.label}</span>
+                                  <span>
                                     {scaled !== null ? (
                                       <>
                                         {scaled}
                                         {trimmedUnit ? ` ${trimmedUnit}` : ''}{' '}
-                                        <span className="text-slate-500">({field.display})</span>
+                                        <span className="wb-muted">({field.display})</span>
                                       </>
                                     ) : (
                                       field.display
@@ -1269,8 +1255,8 @@ export default function App() {
           </section>
         ) : (
           sourceMode === 'sample' && (
-            <p className="panel text-xs text-slate-400 rounded-xl border border-slate-800 bg-slate-900/50 px-4 py-3">
-              Hint for <span className="text-slate-200">{activeSample.name}</span>:{' '}
+            <p className="panel text-xs wb-muted px-4 py-3">
+              Hint for <span>{activeSample.name}</span>:{' '}
               {activeSample.hint}
             </p>
           )
@@ -1279,7 +1265,7 @@ export default function App() {
         {/* Remote Builder & Standalone Exporter */}
         <RemoteBuilder
           report={report}
-          activeChecksum={activeChecksum}
+          activeChecksum={resolvedChecksum}
           sourceTitle={
             sourceMode === 'sample'
               ? activeSample.name
