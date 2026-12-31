@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
-import type { ChecksumMatch } from '../engine/checksums';
+import { useCallback, useMemo, useState } from 'react';
+import { CRC_PRESETS, type ChecksumAlgoId, type ChecksumMatch } from '../engine/checksums';
 import type { DiffReport } from '../engine/diff';
 import type { LiveCaptureState } from './LiveCapturePanel';
+import { canDownloadRemote } from './remoteBuilderState';
 import {
   buildControlFrame,
   buildRemoteHtml,
@@ -16,11 +17,27 @@ import {
   type RemoteProfile,
 } from '../exporter/buildRemoteHtml';
 
+const CHECKSUM_CHOICES: { id: ChecksumAlgoId; label: string }[] = [
+  { id: 'xor8', label: 'XOR-8' },
+  { id: 'sum8', label: 'Sum mod 256' },
+  { id: 'twos8', label: "Two's complement 8" },
+  { id: 'ones8', label: "One's complement 8" },
+  { id: 'sum16', label: 'Sum mod 65536' },
+  { id: 'twos16', label: "Two's complement 16" },
+  { id: 'ones16', label: "One's complement 16" },
+  ...CRC_PRESETS.map((preset) => ({
+    id: `crc:${preset.name}` as ChecksumAlgoId,
+    label: preset.name,
+  })),
+];
+
 interface RemoteBuilderProps {
   report: DiffReport | null;
   activeChecksum: ChecksumMatch | null;
   sourceTitle: string;
   liveConfig?: LiveCaptureState;
+  captureKey: string;
+  checksumReady: boolean;
 }
 
 const DEFAULT_CONTROL = (id: string, type: RemoteControlType): RemoteControl => ({
@@ -70,6 +87,8 @@ export function RemoteBuilder({
   activeChecksum,
   sourceTitle,
   liveConfig,
+  captureKey,
+  checksumReady,
 }: RemoteBuilderProps) {
   const [title, setTitle] = useState('My Device Remote');
   const [transport, setTransport] = useState<'serial' | 'ble'>('serial');
@@ -77,45 +96,14 @@ export function RemoteBuilder({
   const [serviceUuid, setServiceUuid] = useState('0xFFE0');
   const [writeCharUuid, setWriteCharUuid] = useState('');
   const [notifyCharUuid, setNotifyCharUuid] = useState('');
-  const [controls, setControls] = useState<RemoteControl[]>([
-    {
-      id: 'ctrl-1',
-      type: 'button',
-      label: 'Light Off',
-      hexTemplate: 'AA 03 00 00 55 FC',
-      checksum: {
-        algoId: 'xor8',
-        endian: 'NA',
-        sliceStart: 0,
-        sliceEnd: 5,
-        outOffset: 5,
-      },
-    },
-    {
-      id: 'ctrl-2',
-      type: 'slider',
-      label: 'Brightness',
-      hexTemplate: 'AA 03 80 00 55 7C',
-      payloadOffset: 2,
-      encoding: 'u8',
-      min: 0,
-      max: 255,
-      step: 1,
-      scale: 1,
-      unit: '',
-      checksum: {
-        algoId: 'xor8',
-        endian: 'NA',
-        sliceStart: 0,
-        sliceEnd: 5,
-        outOffset: 5,
-      },
-    },
-  ]);
+  const [controls, setControls] = useState<RemoteControl[]>([]);
 
   const [previewValues, setPreviewValues] = useState<Record<string, number>>({});
   const [lastPreviewTx, setLastPreviewTx] = useState<string | null>(null);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
+  const [downloadNote, setDownloadNote] = useState<string | null>(null);
+  const [boundCaptureKey, setBoundCaptureKey] = useState<string | null>(null);
+  const [appliedPrefillToken, setAppliedPrefillToken] = useState('');
 
   const profile: RemoteProfile = useMemo(
     () => ({
@@ -131,9 +119,14 @@ export function RemoteBuilder({
   );
 
   const exportErrors = useMemo(() => validateRemoteControls(controls), [controls]);
-  const canExport = exportErrors.length === 0;
+  const remoteIsStale = boundCaptureKey !== captureKey;
+  const canExport = canDownloadRemote({
+    exportErrors,
+    boundCaptureKey,
+    captureKey,
+  });
 
-  const handlePrefill = () => {
+  const handlePrefill = useCallback(() => {
     setTitle(`${sourceTitle} Remote`);
     if (liveConfig) {
       setTransport(liveConfig.transport);
@@ -183,10 +176,20 @@ export function RemoteBuilder({
     }
     if (nextControls.length > 0) {
       setControls(nextControls);
+      setBoundCaptureKey(captureKey);
       const tx = buildControlFrame(nextControls[0]);
       setLastPreviewTx(formatHexBytes(tx));
     }
-  };
+  }, [activeChecksum, captureKey, liveConfig, report, sourceTitle]);
+
+  const prefillToken =
+    checksumReady && report
+      ? `${captureKey}|${activeChecksum?.algoId ?? 'none'}|${activeChecksum?.outOffset ?? ''}|${sourceTitle}`
+      : '';
+  if (prefillToken && prefillToken !== appliedPrefillToken) {
+    setAppliedPrefillToken(prefillToken);
+    handlePrefill();
+  }
 
   const addControl = (type: RemoteControlType) => {
     const id = `ctrl-${Date.now().toString(36)}`;
@@ -220,11 +223,13 @@ export function RemoteBuilder({
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '');
-    a.download = `${slug || 'remote'}.html`;
+    const filename = `${slug || 'remote'}.html`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    setDownloadNote(`Saved ${filename}. Open it locally to preview frames before connecting hardware.`);
   };
 
   const handleCopySnippet = async () => {
@@ -263,10 +268,22 @@ export function RemoteBuilder({
             disabled={!canExport}
             className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-400 text-slate-950 hover:bg-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
-            Download remote.html
+            {canExport ? 'Download remote.html' : 'Download blocked'}
           </button>
         </div>
       </div>
+
+      {remoteIsStale && (
+        <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/40 rounded-lg px-3 py-2">
+          This remote does not match the capture on screen. Prefill from the current sample or capture before download.
+        </p>
+      )}
+
+      {downloadNote && (
+        <p className="text-xs text-emerald-200 bg-emerald-500/10 border border-emerald-500/40 rounded-lg px-3 py-2">
+          {downloadNote}
+        </p>
+      )}
 
       {exportErrors.length > 0 && (
         <ul className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/40 rounded-lg px-3 py-2 space-y-0.5">
@@ -356,6 +373,14 @@ export function RemoteBuilder({
             </div>
           </div>
 
+          {controls.length === 0 && (
+            <p className="text-xs text-slate-400 rounded-lg border border-dashed border-slate-700 px-3 py-3">
+              {report
+                ? 'Preparing a remote from the capture on screen…'
+                : 'Analyze a capture, then prefill the remote from those frames.'}
+            </p>
+          )}
+
           {controls.map((ctrl) => {
             const hexState = parseHexTemplate(ctrl.hexTemplate);
             return (
@@ -368,21 +393,48 @@ export function RemoteBuilder({
                   {ctrl.type}
                 </span>
                 <div className="flex items-center gap-2">
-                  <label className="flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(ctrl.checksum)}
-                      onChange={(e) =>
-                        updateControl(ctrl.id, {
-                          checksum: e.target.checked
+                  <label className="flex flex-col gap-1 text-xs text-slate-400">
+                    Checksum
+                    <select
+                      value={ctrl.checksum?.algoId ?? ''}
+                      onChange={(e) => {
+                        const algoId = e.target.value as ChecksumAlgoId | '';
+                        if (!algoId) {
+                          updateControl(ctrl.id, { checksum: null });
+                          return;
+                        }
+                        const parsed = parseHexTemplate(ctrl.hexTemplate);
+                        const frameLength = parsed.ok ? parsed.bytes.length : 1;
+                        const widthGuess =
+                          algoId.startsWith('crc:')
+                            ? (CRC_PRESETS.find((preset) => `crc:${preset.name}` === algoId)?.width ?? 8) / 8
+                            : algoId.endsWith('16')
+                              ? 2
+                              : 1;
+                        const nextChecksum =
+                          activeChecksum && activeChecksum.algoId === algoId
                             ? toChecksumConfig(activeChecksum, ctrl.hexTemplate)
-                            : null,
-                        })
-                      }
-                      disabled={!activeChecksum && !ctrl.checksum}
-                    />
-                    Auto checksum
-                    {ctrl.checksum ? ` (${ctrl.checksum.algoId})` : ''}
+                            : fitChecksumToFrame(
+                                {
+                                  algoId,
+                                  endian: widthGuess === 1 ? 'NA' : 'LE',
+                                  sliceStart: 0,
+                                  sliceEnd: Math.max(1, frameLength - widthGuess),
+                                  outOffset: Math.max(0, frameLength - widthGuess),
+                                },
+                                frameLength,
+                              );
+                        updateControl(ctrl.id, { checksum: nextChecksum });
+                      }}
+                      className="rounded-md bg-slate-900 border border-slate-700 px-2 py-1 text-xs text-slate-100"
+                    >
+                      <option value="">None</option>
+                      {CHECKSUM_CHOICES.map((choice) => (
+                        <option key={choice.id} value={choice.id}>
+                          {choice.label}
+                        </option>
+                      ))}
+                    </select>
                   </label>
                   <button
                     onClick={() => removeControl(ctrl.id)}
@@ -608,6 +660,7 @@ export function RemoteBuilder({
                   </div>
                   <input
                     type="range"
+                    aria-label={ctrl.label}
                     min={ctrl.min ?? 0}
                     max={ctrl.max ?? 255}
                     step={ctrl.step ?? 1}

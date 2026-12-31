@@ -109,7 +109,16 @@ export function validateRemoteControls(controls: RemoteControl[]): string[] {
   if (controls.length === 0) {
     errors.push('Add at least one control before exporting.');
   }
+  const seenIds = new Set<string>();
   for (const control of controls) {
+    const id = control.id.trim();
+    if (!id) {
+      errors.push(`${control.label || 'Control'}: control id is empty.`);
+    } else if (seenIds.has(id)) {
+      errors.push(`${control.label || id}: control id "${id}" is duplicated.`);
+    } else {
+      seenIds.add(id);
+    }
     const parsed = parseHexTemplate(control.hexTemplate);
     if (!parsed.ok) {
       errors.push(`${control.label || control.id}: ${parsed.error}`);
@@ -122,6 +131,10 @@ export function validateRemoteControls(controls: RemoteControl[]): string[] {
     }
   }
   return errors;
+}
+
+function safeNumber(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 function getCrcSpecByAlgoId(algoId: ChecksumAlgoId): CrcSpec | null {
@@ -341,8 +354,12 @@ async function readLoop() {
   }
 }
 async function sendBytes(bytes) {
+  if (!port || !port.writable) {
+    setError('Connect the device before sending.');
+    return;
+  }
+  setError('');
   appendLog('TX', bytes);
-  if (!port || !port.writable) return;
   var writer = port.writable.getWriter();
   try {
     await writer.write(bytes);
@@ -406,8 +423,12 @@ async function connectDevice() {
   }
 }
 async function sendBytes(bytes) {
+  if (!writeChar) {
+    setError('Connect the device before sending.');
+    return;
+  }
+  setError('');
   appendLog('TX', bytes);
-  if (!writeChar) return;
   try {
     if (writeChar.properties.writeWithoutResponse && !writeChar.properties.write) {
       await writeChar.writeValueWithoutResponse(bytes);
@@ -442,10 +463,10 @@ async function disconnectDevice() {
   </label>
 </div>`;
       }
-      const min = ctrl.min ?? 0;
-      const max = ctrl.max ?? 255;
-      const step = ctrl.step ?? 1;
-      const scale = ctrl.scale ?? 1;
+      const min = safeNumber(ctrl.min, 0);
+      const max = safeNumber(ctrl.max, 255);
+      const step = safeNumber(ctrl.step, 1);
+      const scale = safeNumber(ctrl.scale, 1);
       const unit = escapeHtml(ctrl.unit ?? '');
       return `<div class="ctrl-slider">
   <div class="ctrl-slider-head">

@@ -6,6 +6,7 @@ interface ChecksumPanelProps {
   frames: Uint8Array[];
   activeMatch: ChecksumMatch | null;
   onSelectMatch: (match: ChecksumMatch | null) => void;
+  onScanSettled?: (settled: boolean) => void;
 }
 
 const CONFIDENCE_STYLES: Record<ChecksumMatch['confidence'], string> = {
@@ -22,7 +23,12 @@ function framesSignature(frames: Uint8Array[]): string {
   return frames.map((frame) => Array.from(frame).join(',')).join('|');
 }
 
-export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPanelProps) {
+export function ChecksumPanel({
+  frames,
+  activeMatch,
+  onSelectMatch,
+  onScanSettled,
+}: ChecksumPanelProps) {
   const workerRef = useRef<Worker | null>(null);
   const requestIdRef = useRef(0);
   const onSelectRef = useRef(onSelectMatch);
@@ -34,15 +40,23 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
   const [durationMs, setDurationMs] = useState<number | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [scannedSignature, setScannedSignature] = useState('');
+  const [cancelledSignature, setCancelledSignature] = useState<string | null>(null);
+  const [scanNonce, setScanNonce] = useState(0);
+  const onScanSettledRef = useRef(onScanSettled);
 
   const canScan = frames.length >= 2;
   const signature = framesSignature(frames);
+  const cancelled = cancelledSignature === signature;
   const resultsAreCurrent = canScan && scannedSignature === signature;
   const visibleMatches = resultsAreCurrent ? matches : [];
 
   useEffect(() => {
     onSelectRef.current = onSelectMatch;
   }, [onSelectMatch]);
+
+  useEffect(() => {
+    onScanSettledRef.current = onScanSettled;
+  }, [onScanSettled]);
 
   useEffect(() => {
     activeMatchRef.current = activeMatch;
@@ -60,6 +74,8 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
       setDurationMs(event.data.durationMs);
       setScannedSignature(lastScannedSignatureRef.current);
       setScanning(false);
+      setCancelledSignature(null);
+      onScanSettledRef.current?.(true);
 
       const current = activeMatchRef.current;
       const preserved =
@@ -78,12 +94,14 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
       requestIdRef.current += 1;
       lastScannedSignatureRef.current = '';
       onSelectRef.current(null);
+      onScanSettledRef.current?.(true);
       return;
     }
 
     if (signature === lastScannedSignatureRef.current) return;
 
     // Drop the previous capture's checksum immediately so findings cannot linger.
+    onScanSettledRef.current?.(false);
     onSelectRef.current(null);
 
     const handle = window.setTimeout(() => {
@@ -103,7 +121,27 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
     return () => {
       window.clearTimeout(handle);
     };
-  }, [canScan, frames, signature]);
+  }, [canScan, frames, signature, scanNonce]);
+
+  const handleCancel = () => {
+    requestIdRef.current += 1;
+    lastScannedSignatureRef.current = signature;
+    setScanning(false);
+    setCancelledSignature(signature);
+    setMatches([]);
+    setDurationMs(null);
+    setScannedSignature(signature);
+    onSelectRef.current(null);
+    onScanSettledRef.current?.(true);
+  };
+
+  const handleRescan = () => {
+    lastScannedSignatureRef.current = '';
+    setCancelledSignature(null);
+    setScannedSignature('');
+    setScanNonce((value) => value + 1);
+    onScanSettledRef.current?.(false);
+  };
 
   const handleCopy = async (match: ChecksumMatch) => {
     const key = matchKey(match);
@@ -141,25 +179,53 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
           </p>
         </div>
 
-        <span
-          className={`scan-pill text-xs font-mono px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-slate-300 ${
-            scanning || (canScan && !resultsAreCurrent) ? 'is-scanning' : ''
-          }`}
-        >
-          {!canScan
-            ? 'Need ≥ 2 frames'
-            : scanning || !resultsAreCurrent
-              ? 'Scanning…'
-              : durationMs !== null
-                ? `${visibleMatches.length} match${visibleMatches.length === 1 ? '' : 'es'} · ${durationMs.toFixed(2)} ms`
-                : 'Need ≥ 2 frames'}
-        </span>
+        <div className="flex items-center gap-2">
+          <span
+            className={`scan-pill text-xs font-mono px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-slate-300 ${
+              scanning || (canScan && !resultsAreCurrent && !cancelled) ? 'is-scanning' : ''
+            }`}
+          >
+            {!canScan
+              ? 'Need ≥ 2 frames'
+              : cancelled
+                ? 'Scan cancelled'
+                : scanning || !resultsAreCurrent
+                  ? 'Scanning checksums…'
+                  : durationMs !== null
+                    ? `${visibleMatches.length} match${visibleMatches.length === 1 ? '' : 'es'} · ${durationMs.toFixed(2)} ms`
+                    : 'Need ≥ 2 frames'}
+          </span>
+          {(scanning || (canScan && !resultsAreCurrent && !cancelled)) && (
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="px-2.5 py-1 rounded-md text-xs bg-slate-950 text-slate-300 border border-slate-700 hover:border-slate-500 cursor-pointer"
+            >
+              Cancel
+            </button>
+          )}
+          {cancelled && (
+            <button
+              type="button"
+              onClick={handleRescan}
+              className="px-2.5 py-1 rounded-md text-xs bg-slate-950 text-slate-300 border border-slate-700 hover:border-slate-500 cursor-pointer"
+            >
+              Scan again
+            </button>
+          )}
+        </div>
       </div>
 
-      {resultsAreCurrent && !scanning && visibleMatches.length === 0 && durationMs !== null && (
+      {cancelled && (
         <p className="text-xs text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
-          No standard trailing checksum matched every frame. Try checking whether the checksum uses a
-          custom init/poly, covers a non-trailing offset, or differs on a noisy/partial frame.
+          Checksum scan cancelled. Scan again when you want Packet Rescue to retry the built-in formulas.
+        </p>
+      )}
+
+      {resultsAreCurrent && !scanning && !cancelled && visibleMatches.length === 0 && durationMs !== null && (
+        <p className="text-xs text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
+          No built-in checksum matched every aligned frame. Check for a custom CRC, a non-trailing
+          byte, or a damaged frame.
         </p>
       )}
 
