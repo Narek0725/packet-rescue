@@ -36,12 +36,12 @@ export function DecodeVerdict({
     ? 'Checksum scan is running on these frames.'
     : checksum
       ? `${checksum.name} protects the frame. Its output sits at byte [${checksum.outOffset}].`
-      : 'No checksum matched these frames yet.';
+      : 'No built-in checksum matched these frames.';
 
   return (
     <section className="decode-verdict" aria-live="polite">
       <div>
-        <p className="coach-kicker">/ 01 · What changed</p>
+        <p className="wb-kicker">/ 01 · What changed</p>
         <h2>
           {focus
             ? `Byte [${focus.index}] is ${hex(focus.valuesA[0])} in “${actionA}” and ${hex(focus.valuesB[0])} in “${actionB}”.`
@@ -53,6 +53,13 @@ export function DecodeVerdict({
             : 'No payload byte changed. Check the counter and checksum bytes.'}{' '}
           {checksumText}
         </p>
+        <span className={`decode-verdict-checksum ${checksumReady ? '' : 'is-pending'}`}>
+          {!checksumReady
+            ? 'Scanning checksums'
+            : checksum
+              ? `${checksum.name} · byte [${checksum.outOffset}]`
+              : 'No checksum match'}
+        </span>
       </div>
       {focus && (
         <button type="button" className="decode-verdict-byte" onClick={() => onSelect(focus.index)}>

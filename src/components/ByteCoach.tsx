@@ -44,7 +44,7 @@ export function ByteCoach({
 
   return (
     <section className="coach-card panel">
-      <p className="coach-kicker">What this means</p>
+      <p className="wb-kicker">What this means</p>
       <h3>{title}</h3>
       <p>{body}</p>
       {selectedOffset !== null && (

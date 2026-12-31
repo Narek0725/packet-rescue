@@ -7,12 +7,13 @@ interface ChecksumPanelProps {
   activeMatch: ChecksumMatch | null;
   onSelectMatch: (match: ChecksumMatch | null) => void;
   onScanSettled?: (settled: boolean) => void;
+  onMatchesChange?: (matches: ChecksumMatch[]) => void;
 }
 
 const CONFIDENCE_STYLES: Record<ChecksumMatch['confidence'], string> = {
-  high: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40',
-  medium: 'bg-amber-500/15 text-amber-300 border border-amber-500/40',
-  low: 'bg-slate-800 text-slate-400 border border-slate-700',
+  high: 'bg-emerald-500/10 text-emerald-800 border border-emerald-500/25',
+  medium: 'bg-amber-500/10 text-amber-800 border border-amber-500/25',
+  low: 'bg-stone-100 text-stone-500 border border-stone-200',
 };
 
 const matchKey = (m: ChecksumMatch) => `${m.algoId}:${m.endian}:${m.sliceStart}:${m.outOffset}`;
@@ -28,6 +29,7 @@ export function ChecksumPanel({
   activeMatch,
   onSelectMatch,
   onScanSettled,
+  onMatchesChange,
 }: ChecksumPanelProps) {
   const workerRef = useRef<Worker | null>(null);
   const requestIdRef = useRef(0);
@@ -43,6 +45,7 @@ export function ChecksumPanel({
   const [cancelledSignature, setCancelledSignature] = useState<string | null>(null);
   const [scanNonce, setScanNonce] = useState(0);
   const onScanSettledRef = useRef(onScanSettled);
+  const onMatchesChangeRef = useRef(onMatchesChange);
 
   const canScan = frames.length >= 2;
   const signature = framesSignature(frames);
@@ -57,6 +60,10 @@ export function ChecksumPanel({
   useEffect(() => {
     onScanSettledRef.current = onScanSettled;
   }, [onScanSettled]);
+
+  useEffect(() => {
+    onMatchesChangeRef.current = onMatchesChange;
+  }, [onMatchesChange]);
 
   useEffect(() => {
     activeMatchRef.current = activeMatch;
@@ -75,6 +82,7 @@ export function ChecksumPanel({
       setScannedSignature(lastScannedSignatureRef.current);
       setScanning(false);
       setCancelledSignature(null);
+      onMatchesChangeRef.current?.(event.data.matches);
       onScanSettledRef.current?.(true);
 
       const current = activeMatchRef.current;
@@ -94,6 +102,7 @@ export function ChecksumPanel({
       requestIdRef.current += 1;
       lastScannedSignatureRef.current = '';
       onSelectRef.current(null);
+      onMatchesChangeRef.current?.([]);
       onScanSettledRef.current?.(true);
       return;
     }
@@ -103,10 +112,14 @@ export function ChecksumPanel({
     // Drop the previous capture's checksum immediately so findings cannot linger.
     onScanSettledRef.current?.(false);
     onSelectRef.current(null);
+    onMatchesChangeRef.current?.([]);
 
     const handle = window.setTimeout(() => {
       const worker = workerRef.current;
-      if (!worker) return;
+      if (!worker) {
+        window.setTimeout(() => setScanNonce((value) => value + 1), 40);
+        return;
+      }
       if (signature === lastScannedSignatureRef.current) return;
 
       const requestId = requestIdRef.current + 1;
@@ -132,6 +145,7 @@ export function ChecksumPanel({
     setDurationMs(null);
     setScannedSignature(signature);
     onSelectRef.current(null);
+    onMatchesChangeRef.current?.([]);
     onScanSettledRef.current?.(true);
   };
 
@@ -140,6 +154,7 @@ export function ChecksumPanel({
     setCancelledSignature(null);
     setScannedSignature('');
     setScanNonce((value) => value + 1);
+    onMatchesChangeRef.current?.([]);
     onScanSettledRef.current?.(false);
   };
 
@@ -166,14 +181,14 @@ export function ChecksumPanel({
   };
 
   return (
-    <section id="checksum" className="panel panel-delay-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+    <section id="checksum" className="panel checksum-panel panel-delay-2 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="coach-kicker">Step 4 · Find the checksum</p>
-          <h2 className="text-sm font-semibold text-slate-100">
+          <h2 className="text-base font-medium tracking-tight">
             Checksum finder
           </h2>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs wb-muted">
             A checksum is a safety number at the end of a message. This solver tries XOR, sums, and
             14 CRC presets across every aligned frame, in a background worker.
           </p>
@@ -181,7 +196,7 @@ export function ChecksumPanel({
 
         <div className="flex items-center gap-2">
           <span
-            className={`scan-pill text-xs font-mono px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-slate-300 ${
+            className={`scan-pill text-xs font-mono px-2.5 py-1 rounded-full border ${
               scanning || (canScan && !resultsAreCurrent && !cancelled) ? 'is-scanning' : ''
             }`}
           >
@@ -199,7 +214,7 @@ export function ChecksumPanel({
             <button
               type="button"
               onClick={handleCancel}
-              className="px-2.5 py-1 rounded-md text-xs bg-slate-950 text-slate-300 border border-slate-700 hover:border-slate-500 cursor-pointer"
+              className="wb-btn"
             >
               Cancel
             </button>
@@ -208,7 +223,7 @@ export function ChecksumPanel({
             <button
               type="button"
               onClick={handleRescan}
-              className="px-2.5 py-1 rounded-md text-xs bg-slate-950 text-slate-300 border border-slate-700 hover:border-slate-500 cursor-pointer"
+              className="wb-btn"
             >
               Scan again
             </button>
@@ -217,13 +232,13 @@ export function ChecksumPanel({
       </div>
 
       {cancelled && (
-        <p className="text-xs text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
+        <p className="wb-alert wb-alert-info">
           Checksum scan cancelled. Scan again when you want Packet Rescue to retry the built-in formulas.
         </p>
       )}
 
       {resultsAreCurrent && !scanning && !cancelled && visibleMatches.length === 0 && durationMs !== null && (
-        <p className="text-xs text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
+        <p className="wb-alert wb-alert-info">
           No built-in checksum matched every aligned frame. Check for a custom CRC, a non-trailing
           byte, or a damaged frame.
         </p>
@@ -242,39 +257,34 @@ export function ChecksumPanel({
             return (
               <div
                 key={key}
-                className={`panel flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border px-3 py-2.5 ${
-                  isSelected
-                    ? 'bg-violet-500/10 border-violet-400/60'
-                    : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                className={`checksum-match panel flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border px-3 py-2.5 ${
+                  isSelected ? 'is-selected' : ''
                 }`}
+                style={{ animationDelay: `${visibleMatches.indexOf(match) * 70}ms` }}
               >
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-mono font-semibold text-slate-100">
+                  <span className="font-mono font-semibold">
                     {match.name}
                     {match.endian !== 'NA' ? ` (${match.endian})` : ''}
                   </span>
                   <span className={`px-2 py-0.5 rounded-full ${CONFIDENCE_STYLES[match.confidence]}`}>
                     {match.confidence} · {match.distinctValues}/{match.frameCount} distinct
                   </span>
-                  <span className="font-mono text-slate-400">
+                  <span className="font-mono wb-muted">
                     input [{match.sliceStart}..{match.sliceEnd - 1}] → output {outLabel}
                   </span>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => onSelectMatch(isSelected ? null : match)}
-                    className={`px-2.5 py-1 rounded-md text-xs border cursor-pointer transition ${
-                      isSelected
-                        ? 'bg-violet-300 text-slate-950 border-violet-300 font-medium'
-                        : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
-                    }`}
+                    onClick={() => onSelectMatch(match)}
+                    className={`wb-btn ${isSelected ? 'wb-btn-primary' : ''}`}
                   >
                     {isSelected ? 'Highlighted' : 'Highlight'}
                   </button>
                   <button
                     onClick={() => handleCopy(match)}
-                    className="px-2.5 py-1 rounded-md text-xs bg-slate-900 text-slate-300 border border-slate-700 hover:border-slate-500 cursor-pointer"
+                    className="wb-btn"
                   >
                     {copiedKey === key ? 'Copied' : 'Copy JSON'}
                   </button>
