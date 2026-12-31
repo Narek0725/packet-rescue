@@ -33,6 +33,15 @@ describe('parseHexLines', () => {
     expect(result.errors[1]).toContain('Line 3');
   });
 
+  it('returns line errors that the importer can show before analyze', () => {
+    const parsed = parseHexLines('AA 03 0G 00\nAA 03 0');
+    expect(parsed.frames).toHaveLength(0);
+    expect(parsed.errors).toEqual([
+      'Line 1: "0G" is not hex.',
+      'Line 2: "0" has odd hex length.',
+    ]);
+  });
+
   it('enforces maxFrames and maxBytes limits', () => {
     const manyLines = Array.from({ length: 5 }, () => 'AA BB').join('\n');
     const frameLimited = parseHexLines(manyLines, 3, 512);

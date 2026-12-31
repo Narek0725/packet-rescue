@@ -198,6 +198,53 @@ describe('mixed checksums', () => {
     }
   });
 
+  it('disconnected serial remote refuses to log TX before a connection', () => {
+    const html = buildRemoteHtml(mixedProfile());
+    expect(html).toContain('Connect the device before sending.');
+    expect(html).toMatch(/if \(!port \|\| !port\.writable\)/);
+    const sendIndex = html.indexOf('async function sendBytes');
+    const logIndex = html.indexOf("appendLog('TX', bytes)", sendIndex);
+    const guardIndex = html.indexOf('Connect the device before sending.', sendIndex);
+    expect(guardIndex).toBeGreaterThan(sendIndex);
+    expect(guardIndex).toBeLessThan(logIndex);
+  });
+
+  it('escapes a hostile control label and keeps each checksum', () => {
+    const profile = mixedProfile();
+    profile.controls[0].label = `<img src=x onerror=alert(1)>`;
+    const html = buildRemoteHtml(profile);
+    expect(html).not.toContain('<img src=x onerror=alert(1)>');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    const embedded = extractEmbeddedProfile(html);
+    expect(embedded.controls[0].checksum?.algoId).toBe('xor8');
+    expect(embedded.controls[1].checksum?.algoId).toBe('sum8');
+  });
+
+  it('rejects non-finite slider bounds instead of writing raw attributes', () => {
+    const html = buildRemoteHtml({
+      title: 'Slider',
+      transport: 'serial',
+      baudRate: 115200,
+      serviceUuid: '',
+      writeCharUuid: '',
+      notifyCharUuid: '',
+      controls: [
+        {
+          id: 'bright',
+          type: 'slider',
+          label: 'Brightness',
+          hexTemplate: 'AA 03 00 00 55 FC',
+          payloadOffset: 2,
+          min: Number.NaN,
+          max: 255,
+          step: 1,
+        },
+      ],
+    });
+    expect(html).toContain('min="0"');
+    expect(html).not.toContain('min="NaN"');
+  });
+
   it('exported CRC-16 frames match the workbench preview', () => {
     const control: RemoteControl = {
       id: 'modbus',

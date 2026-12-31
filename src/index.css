@@ -24,7 +24,7 @@ body {
 
 body {
   min-height: 100vh;
-  font-family: Candara, "Segoe UI", system-ui, sans-serif;
+  font-family: "Segoe UI", "Helvetica Neue", ui-sans-serif, system-ui, sans-serif;
   background-image:
     radial-gradient(circle at 12% -8%, rgba(15, 118, 110, 0.12), transparent 32%),
     radial-gradient(circle at 92% 0%, rgba(14, 165, 233, 0.1), transparent 28%);
@@ -49,10 +49,15 @@ body {
 }
 
 .hero-title {
-  font-size: clamp(2.4rem, 6vw, 4.4rem);
-  line-height: 0.98;
+  font-size: clamp(1.8rem, 4.4vw, 3rem);
+  line-height: 1.02;
   letter-spacing: -0.04em;
   font-weight: 500;
+}
+
+.byte-cell,
+.font-mono {
+  font-variant-numeric: tabular-nums;
 }
 
 .hero-mark {
@@ -588,5 +593,10 @@ button:active {
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+
+  .packet-ticker-track,
+  .workbench-stage::before {
+    animation: none !important;
   }
 }

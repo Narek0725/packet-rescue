@@ -28,6 +28,7 @@ import { WorkbenchRail } from './components/WorkbenchRail';
 import type { ChecksumMatch } from './engine/checksums';
 import { buildProtocolFindings, formatLabNotes } from './engine/findings';
 import { formatHexBytes } from './engine/hex';
+import { resolveSampleRequest } from './engine/sampleUrl';
 
 const ROLE_STYLES: Record<ByteRole, { label: string; cell: string; badge: string }> = {
   static: {
@@ -78,10 +79,16 @@ function parseNumericInput(raw: string, fallback: number): { value: number; vali
   return { value: parsed, valid: true };
 }
 
-function readSampleIdFromUrl(): string {
-  if (typeof window === 'undefined') return SAMPLES[0].id;
+function readSampleRequestFromUrl() {
+  if (typeof window === 'undefined') {
+    return { id: SAMPLES[0].id, unknown: null as string | null };
+  }
   const requested = new URLSearchParams(window.location.search).get('sample');
-  return SAMPLES.some((sample) => sample.id === requested) ? requested! : SAMPLES[0].id;
+  return resolveSampleRequest(
+    requested,
+    SAMPLES.map((sample) => sample.id),
+    SAMPLES[0].id,
+  );
 }
 
 function writeSampleIdToUrl(sampleId: string): void {
@@ -116,8 +123,11 @@ function PacketTicker({ frames }: { frames: string[] }) {
 }
 
 export default function App() {
+  const initialSampleRequest = readSampleRequestFromUrl();
   const [sourceMode, setSourceMode] = useState<'sample' | 'custom' | 'live'>('sample');
-  const [sampleId, setSampleId] = useState(readSampleIdFromUrl);
+  const [sampleId, setSampleId] = useState(initialSampleRequest.id);
+  const [unknownSample, setUnknownSample] = useState<string | null>(initialSampleRequest.unknown);
+  const [checksumSettled, setChecksumSettled] = useState(false);
   const [copiedNotes, setCopiedNotes] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
   const [capturedPackets, setCapturedPackets] = useState<Packet[]>([]);
@@ -140,8 +150,14 @@ export default function App() {
 
   const [rawA, setRawA] = useState('AA 03 00 00 55 FC\nAA 03 00 00 55 FC');
   const [rawB, setRawB] = useState('AA 03 80 00 55 7C\nAA 03 FF 00 55 03');
-  const [importErrorsA, setImportErrorsA] = useState<string[]>([]);
-  const [importErrorsB, setImportErrorsB] = useState<string[]>([]);
+  const importErrorsA = useMemo(
+    () => (sourceMode === 'custom' ? parseHexLines(rawA).errors : []),
+    [rawA, sourceMode],
+  );
+  const importErrorsB = useMemo(
+    () => (sourceMode === 'custom' ? parseHexLines(rawB).errors : []),
+    [rawB, sourceMode],
+  );
 
   const activeSample = useMemo(
     () => SAMPLES.find((s) => s.id === sampleId) ?? SAMPLES[0],
@@ -154,8 +170,6 @@ export default function App() {
   const handleAnalyzeCustom = () => {
     const parsedA = parseHexLines(rawA);
     const parsedB = parseHexLines(rawB);
-    setImportErrorsA(parsedA.errors);
-    setImportErrorsB(parsedB.errors);
 
     const baseTs = performance.now();
     let seq = 0;
@@ -320,8 +334,20 @@ export default function App() {
   }, [report, selectedOffset, effectiveSpan]);
 
   useEffect(() => {
-    if (sourceMode === 'sample') writeSampleIdToUrl(sampleId);
-  }, [sourceMode, sampleId]);
+    if (sourceMode === 'sample' && !unknownSample) writeSampleIdToUrl(sampleId);
+  }, [sourceMode, sampleId, unknownSample]);
+
+  useEffect(() => {
+    const id = window.location.hash.replace(/^#/, '');
+    if (!id) return;
+    const scrollToHash = () => {
+      document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'auto' });
+    };
+    const timers = [0, 80, 240, 520].map((delay) => window.setTimeout(scrollToHash, delay));
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -426,6 +452,7 @@ export default function App() {
   const startDemo = () => {
     setSourceMode('sample');
     setSampleId('led-strip');
+    setUnknownSample(null);
     setStoryStep(2);
     setSelectedOffset(2);
     window.setTimeout(() => scrollToId('decode'), 40);
@@ -522,15 +549,23 @@ export default function App() {
       </div>
 
       <Hero onStartDemo={startDemo} />
-      <HowItWorks activeStep={activeStoryStep} onSelectStep={handleStoryStep} />
 
-      <div id="workbench" className="max-w-6xl mx-auto px-4 sm:px-6 pb-8">
+      <main id="workbench" className="max-w-6xl mx-auto px-4 sm:px-6 pb-8">
         <div className="workbench-stage rounded-[2rem] p-4 sm:p-6 space-y-6">
         <div className="space-y-1">
           <h2 className="text-xl font-semibold text-white">Live workbench</h2>
           <p className="text-sm text-slate-300">
-            Follow the five steps. Each step says what to do in plain language, and the hex stays on screen for the technical view.
+            {sourceMode === 'sample'
+              ? `${activeSample.name} is loaded. Click the amber byte, then confirm the checksum.`
+              : sourceMode === 'live'
+                ? 'Connect a device, record Action A, then Action B.'
+                : 'Paste Action A and Action B, then analyze the frames.'}
           </p>
+          {unknownSample && (
+            <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/40 rounded-lg px-3 py-2">
+              Unknown sample “{unknownSample}”. Showing LED lights.
+            </p>
+          )}
         </div>
         <WorkbenchRail active={railStep} onJump={scrollToId} />
 
@@ -548,6 +583,7 @@ export default function App() {
           onSample={(id) => {
             setSourceMode('sample');
             setSampleId(id);
+            setUnknownSample(null);
             setSelectedOffset(null);
             setStoryStep(1);
           }}
@@ -668,8 +704,6 @@ export default function App() {
                 onClick={() => {
                   setRawA('');
                   setRawB('');
-                  setImportErrorsA([]);
-                  setImportErrorsB([]);
                   setCapturedPackets([]);
                   setSelectedOffset(null);
                 }}
@@ -778,6 +812,7 @@ export default function App() {
             key={`${sourceMode}-${sampleId}-${report.frameLength}`}
             className="panel panel-delay-2 rounded-xl border border-slate-800 bg-slate-900/40 overflow-x-auto"
           >
+            <p className="md:hidden px-4 pt-3 text-xs text-slate-400">Swipe sideways to see every byte.</p>
             <table className="w-full text-left border-collapse font-mono text-sm">
               <thead>
                 <tr className="border-b border-slate-800 text-xs text-slate-400">
@@ -861,6 +896,7 @@ export default function App() {
                             onClick={() =>
                               setSelectedOffset(selectedOffset === col.index ? null : col.index)
                             }
+                            aria-label={`Action A frame ${rowIdx + 1}, byte ${col.index}, ${toHex(pkt.bytes[col.index])}`}
                             className={`byte-cell w-12 py-1.5 rounded-md border cursor-pointer ${
                               ROLE_STYLES[col.role].cell
                             } ${selected ? 'is-selected ring-2 ring-white/80' : ''} ${
@@ -898,6 +934,7 @@ export default function App() {
                             onClick={() =>
                               setSelectedOffset(selectedOffset === col.index ? null : col.index)
                             }
+                            aria-label={`Action B frame ${rowIdx + 1}, byte ${col.index}, ${toHex(pkt.bytes[col.index])}`}
                             className={`byte-cell w-12 py-1.5 rounded-md border cursor-pointer ${
                               ROLE_STYLES[col.role].cell
                             } ${selected ? 'is-selected ring-2 ring-white/80' : ''} ${
@@ -932,6 +969,7 @@ export default function App() {
           frames={alignedFrames}
           activeMatch={activeChecksum}
           onSelectMatch={setActiveChecksum}
+          onScanSettled={setChecksumSettled}
         />
 
         {findings && (
@@ -1123,10 +1161,14 @@ export default function App() {
                 : 'Imported Capture'
           }
           liveConfig={sourceMode === 'live' ? liveConfig : undefined}
+          captureKey={`${sourceMode}:${sampleId}:${report?.frameLength ?? 0}:${report?.packetsA.length ?? 0}:${report?.packetsB.length ?? 0}`}
+          checksumReady={checksumSettled}
         />
 
         </div>
-      </div>
+      </main>
+
+      <HowItWorks activeStep={activeStoryStep} onSelectStep={handleStoryStep} />
 
       <Faq />
 
