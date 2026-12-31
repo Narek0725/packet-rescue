@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./cinema.css";
 
 @font-face {
   font-family: Inter;
@@ -1056,8 +1057,7 @@ body {
   }
 }
 
-.hero-copy,
-.workbench-stage {
+.hero-copy {
   animation: frame-in 0.8s var(--ease) both;
 }
 

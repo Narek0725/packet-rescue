@@ -69,6 +69,7 @@ export function DecodeStage({
           <h3>Same gadget. Two messages.</h3>
           <p className="decode-lead">
             Each box is one byte. The amber byte changed. Click it, or play the decode again.
+            {playing ? ' Watch the scan move from Action A to Action B.' : ''}
           </p>
         </div>
         <button type="button" onClick={play} className="decode-play" disabled={playing}>

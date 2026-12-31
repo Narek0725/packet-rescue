@@ -23,7 +23,9 @@ import { FindingsPanel } from './components/FindingsPanel';
 import { Hero } from './components/Hero';
 import { HowItWorks } from './components/HowItWorks';
 import { ImpactStrip } from './components/ImpactStrip';
+import { PacketTheater } from './components/PacketTheater';
 import { SpecRail } from './components/SpecRail';
+import type { TheaterBeat } from './engine/theater';
 import { LiveCapturePanel, type LiveCaptureState } from './components/LiveCapturePanel';
 import { RemoteBuilder } from './components/RemoteBuilder';
 import { SampleCards } from './components/SampleCards';
@@ -141,6 +143,8 @@ export default function App() {
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [storyStep, setStoryStep] = useState<1 | 2 | 3>(1);
+  const [theaterBeat, setTheaterBeat] = useState<TheaterBeat>(0);
+  const [scrollProgress, setScrollProgress] = useState(0);
   const [hoveredOffset, setHoveredOffset] = useState<number | null>(null);
   const sessionFileRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -373,6 +377,20 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const updateScroll = () => {
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      setScrollProgress(max <= 0 ? 0 : Math.min(1, window.scrollY / max));
+    };
+    updateScroll();
+    window.addEventListener('scroll', updateScroll, { passive: true });
+    window.addEventListener('resize', updateScroll);
+    return () => {
+      window.removeEventListener('scroll', updateScroll);
+      window.removeEventListener('resize', updateScroll);
+    };
+  }, []);
+
+  useEffect(() => {
     const nodes = document.querySelectorAll('.reveal');
     const observer = new IntersectionObserver(
       (entries) => {
@@ -516,6 +534,11 @@ export default function App() {
 
   return (
     <div className="site-shell min-h-screen text-slate-900">
+      <div
+        className="scroll-progress"
+        style={{ ['--scroll' as string]: scrollProgress }}
+        aria-hidden="true"
+      />
       <a className="skip-link" href="#workbench">
         Skip to workbench
       </a>
@@ -567,37 +590,56 @@ export default function App() {
         </header>
       </div>
 
-      <section className="hero-stage max-w-6xl mx-auto px-4 sm:px-6">
-        <Hero
-          lead={
-            sourceMode === 'sample'
-              ? `${activeSample.name} is already loaded. The changed byte and checksum are found in this browser.`
-              : sourceMode === 'live'
-                ? 'Connect a gadget, record two actions, and the same decode runs on those frames.'
-                : recordedLogActive
-                  ? 'A recorded serial-monitor dump is loaded. The same compare runs on those frames.'
-                  : 'Paste Action A and Action B, then analyze the frames in this browser.'
-          }
-          onWatch={() => scrollToId('decode')}
-          onHow={() => scrollToId('how')}
-        />
-        <SpecRail
-          changedIndex={changedColumn?.index ?? selectedOffset}
-          valueA={toSpecHex(changedColumn?.valuesA[0])}
-          valueB={toSpecHex(changedColumn?.valuesB[0])}
-          checksumName={activeChecksum?.name ?? null}
-          checksumOffset={activeChecksum?.outOffset ?? null}
-          checksumReady={checksumSettled}
-          onChanged={() => {
-            if (changedColumn) setSelectedOffset(changedColumn.index);
-            scrollToId('decode');
-          }}
-          onChecksum={() => scrollToId('checksum')}
-          onGadget={() => {
-            loadRecordedGadgetLog();
-            window.setTimeout(() => scrollToId('decode'), 40);
-          }}
-        />
+      <section className="cinema-hero">
+        <div className="cinema-frame">
+          <Hero
+            lead={
+              sourceMode === 'sample'
+                ? `${activeSample.name} is already loaded. Watch the two messages assemble, then see the byte that changed.`
+                : sourceMode === 'live'
+                  ? 'Connect a gadget, record two actions, and the same decode runs on those frames.'
+                  : recordedLogActive
+                    ? 'A recorded serial-monitor dump is loaded. The same compare runs on those frames.'
+                    : 'Paste Action A and Action B, then analyze the frames in this browser.'
+            }
+            onWatch={() => scrollToId('decode')}
+            onHow={() => scrollToId('how')}
+          />
+          <SpecRail
+            changedIndex={changedColumn?.index ?? selectedOffset}
+            valueA={toSpecHex(changedColumn?.valuesA[0])}
+            valueB={toSpecHex(changedColumn?.valuesB[0])}
+            checksumName={activeChecksum?.name ?? null}
+            checksumOffset={activeChecksum?.outOffset ?? null}
+            checksumReady={checksumSettled}
+            beat={theaterBeat}
+            onChanged={() => {
+              if (changedColumn) setSelectedOffset(changedColumn.index);
+              scrollToId('decode');
+            }}
+            onChecksum={() => scrollToId('checksum')}
+            onGadget={() => {
+              loadRecordedGadgetLog();
+              window.setTimeout(() => scrollToId('decode'), 40);
+            }}
+          />
+          <PacketTheater
+            actionA={labelA}
+            actionB={labelB}
+            bytesA={decodeBytesA}
+            bytesB={decodeBytesB}
+            columns={report?.columns ?? []}
+            checksumName={activeChecksum?.name ?? null}
+            checksumOffset={activeChecksum?.outOffset ?? null}
+            checksumReady={checksumSettled}
+            identity={captureIdentity}
+            onBeat={setTheaterBeat}
+            onSelect={(offset) => {
+              setSelectedOffset(offset);
+              scrollToId('decode');
+            }}
+          />
+        </div>
       </section>
 
       <main id="workbench" className="max-w-6xl mx-auto px-4 sm:px-6 pb-8">

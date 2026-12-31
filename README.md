@@ -24,7 +24,8 @@ No hardware is required for this path. Keyboard: `←` `→` to move bytes, `1` 
 - Action A vs Action B byte diff with static / changed / counter / tail roles
 - Protocol findings card with copyable lab notes
 - Guided live workbench: sample cards, a two-action decode stage, and a plain-language byte coach
-- First-screen decode summary, playable byte animation, sticky section nav, and reduced-motion support
+- First-screen packet theater: messages assemble, a scan compares them, the changed byte lifts, and the checksum locks
+- Playable byte animation, sticky section nav, and reduced-motion support
 - Editorial first screen, 3-step walkthrough, and FAQ for beginners, with offsets and CRC details kept for enthusiasts
 - Multi-byte inspector with endianness, signed values, ASCII, and linear scaling
 - Checksum and CRC solver (XOR, sums, complements, and 14 CRC presets) in a Web Worker
