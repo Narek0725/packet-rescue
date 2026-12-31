@@ -1,6 +1,6 @@
 # Packet Rescue Workbench
 
-A local-first, zero-server hardware protocol workbench for diffing Action A vs. Action B binary frames, identifying checksums/CRCs in a Web Worker, capturing live bytes over Web Serial or Web Bluetooth, and exporting a standalone offline `.html` remote.
+Local-first, zero-server browser workbench for diffing Serial/BLE hardware packets, detecting checksums/CRCs, capturing live data, and exporting offline HTML remotes.
 
 ## Zero-Server Guarantee
 - No backend servers, no cloud APIs, no API keys, no analytics, and no external CDN scripts or fonts.
