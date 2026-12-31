@@ -11,8 +11,11 @@ export function FindingsPanel({ findings, onCopyNotes, copied }: FindingsPanelPr
     <section id="findings" className="panel panel-delay-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-3">
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-emerald-200">Protocol findings</h2>
-          <p className="text-xs text-slate-300 mt-1">{findings.headline}</p>
+          <h2 className="text-sm font-semibold text-emerald-200">What this capture is saying</h2>
+          <p className="text-xs text-slate-300 mt-1">
+            {findings.headline}. In plain language: these are the bytes that look like the command,
+            the counter, and the safety check.
+          </p>
         </div>
         <button
           type="button"

@@ -132,10 +132,11 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
-            Checksum &amp; CRC Solver (Web Worker)
+            Checksum finder
           </h2>
           <p className="text-xs text-slate-400">
-            Tests XOR, Sum, 1&apos;s/2&apos;s complement, and 14 Rocksoft CRC presets across all aligned frames.
+            A checksum is a safety number at the end of a message. This solver tries XOR, sums, and
+            14 CRC presets across every aligned frame, in a background worker.
           </p>
         </div>
 
