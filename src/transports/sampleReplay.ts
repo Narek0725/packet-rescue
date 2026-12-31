@@ -1,3 +1,4 @@
+import { parseHexFrame } from '../engine/hex';
 import type { Packet, TransportAdapter } from './types';
 
 export interface SampleCapture {
@@ -12,15 +13,40 @@ export interface SampleCapture {
 }
 
 export function parseHex(hex: string): Uint8Array {
-  const clean = hex.replace(/0x/gi, '').replace(/[^0-9a-fA-F]/g, '');
-  if (clean.length % 2 !== 0) {
-    throw new Error(`Odd hex length in "${hex}"`);
+  const parsed = parseHexFrame(hex);
+  if (!parsed.ok) {
+    throw new Error(parsed.error ?? `Invalid hex in "${hex}"`);
   }
-  const out = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return parsed.bytes;
+}
+
+export function packetsFromSample(sample: SampleCapture): Packet[] {
+  let seq = 0;
+  const packets: Packet[] = [];
+
+  for (const hex of sample.framesA) {
+    packets.push({
+      id: `${sample.id}-A-${seq}`,
+      ts: seq * 20,
+      dir: 'rx',
+      bytes: parseHex(hex),
+      label: 'A',
+    });
+    seq += 1;
   }
-  return out;
+
+  for (const hex of sample.framesB) {
+    packets.push({
+      id: `${sample.id}-B-${seq}`,
+      ts: seq * 20,
+      dir: 'rx',
+      bytes: parseHex(hex),
+      label: 'B',
+    });
+    seq += 1;
+  }
+
+  return packets;
 }
 
 export const SAMPLES: SampleCapture[] = [
@@ -74,6 +100,16 @@ export const SAMPLES: SampleCapture[] = [
       '01 06 00 01 00 02 59 CB',
       '01 06 00 01 00 03 98 0B',
     ],
+  },
+  {
+    id: 'ble-thermometer',
+    name: 'BLE Thermometer (CRC-8)',
+    description: '5-byte sensor notify with a rolling sequence, uint16 BE temperature in tenths, and CRC-8/SMBUS.',
+    actionALabel: 'Room (21.0 °C)',
+    actionBLabel: 'Warm (27.0 °C)',
+    hint: 'Byte 1 increments every frame. Bytes 2–3 are temperature × 10 in big-endian (210 vs 270). Byte 4 is CRC-8/SMBUS.',
+    framesA: ['A5 01 00 D2 EA', 'A5 02 00 D2 57'],
+    framesB: ['A5 03 01 0E 33', 'A5 04 01 0E 25'],
   },
 ];
 

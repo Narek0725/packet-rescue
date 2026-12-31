@@ -16,16 +16,37 @@ const CONFIDENCE_STYLES: Record<ChecksumMatch['confidence'], string> = {
 
 const matchKey = (m: ChecksumMatch) => `${m.algoId}:${m.endian}:${m.sliceStart}:${m.outOffset}`;
 
+const CHECKSUM_SCAN_DEBOUNCE_MS = 280;
+
+function framesSignature(frames: Uint8Array[]): string {
+  return frames.map((frame) => Array.from(frame).join(',')).join('|');
+}
+
 export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPanelProps) {
   const workerRef = useRef<Worker | null>(null);
   const requestIdRef = useRef(0);
   const onSelectRef = useRef(onSelectMatch);
-  onSelectRef.current = onSelectMatch;
+  const activeMatchRef = useRef(activeMatch);
+  const lastScannedSignatureRef = useRef<string>('');
 
   const [scanning, setScanning] = useState(false);
   const [matches, setMatches] = useState<ChecksumMatch[]>([]);
   const [durationMs, setDurationMs] = useState<number | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [scannedSignature, setScannedSignature] = useState('');
+
+  const canScan = frames.length >= 2;
+  const signature = framesSignature(frames);
+  const resultsAreCurrent = canScan && scannedSignature === signature;
+  const visibleMatches = resultsAreCurrent ? matches : [];
+
+  useEffect(() => {
+    onSelectRef.current = onSelectMatch;
+  }, [onSelectMatch]);
+
+  useEffect(() => {
+    activeMatchRef.current = activeMatch;
+  }, [activeMatch]);
 
   useEffect(() => {
     const worker = new Worker(new URL('../engine/crc.worker.ts', import.meta.url), {
@@ -37,8 +58,13 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
       if (event.data.requestId !== requestIdRef.current) return;
       setMatches(event.data.matches);
       setDurationMs(event.data.durationMs);
+      setScannedSignature(lastScannedSignatureRef.current);
       setScanning(false);
-      onSelectRef.current(event.data.matches[0] ?? null);
+
+      const current = activeMatchRef.current;
+      const preserved =
+        current && event.data.matches.find((match) => matchKey(match) === matchKey(current));
+      onSelectRef.current(preserved ?? event.data.matches[0] ?? null);
     };
 
     return () => {
@@ -48,25 +74,36 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
   }, []);
 
   useEffect(() => {
-    const worker = workerRef.current;
-    if (!worker) return;
-
-    if (frames.length < 2) {
+    if (!canScan) {
       requestIdRef.current += 1;
-      setScanning(false);
-      setMatches([]);
-      setDurationMs(null);
+      lastScannedSignatureRef.current = '';
       onSelectRef.current(null);
       return;
     }
 
-    const requestId = requestIdRef.current + 1;
-    requestIdRef.current = requestId;
-    setScanning(true);
+    if (signature === lastScannedSignatureRef.current) return;
 
-    const payload: CrcWorkerRequest = { requestId, frames };
-    worker.postMessage(payload);
-  }, [frames]);
+    // Drop the previous capture's checksum immediately so findings cannot linger.
+    onSelectRef.current(null);
+
+    const handle = window.setTimeout(() => {
+      const worker = workerRef.current;
+      if (!worker) return;
+      if (signature === lastScannedSignatureRef.current) return;
+
+      const requestId = requestIdRef.current + 1;
+      requestIdRef.current = requestId;
+      lastScannedSignatureRef.current = signature;
+      setScanning(true);
+
+      const payload: CrcWorkerRequest = { requestId, frames };
+      worker.postMessage(payload);
+    }, CHECKSUM_SCAN_DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(handle);
+    };
+  }, [canScan, frames, signature]);
 
   const handleCopy = async (match: ChecksumMatch) => {
     const key = matchKey(match);
@@ -91,7 +128,7 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
   };
 
   return (
-    <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+    <section id="checksum" className="panel panel-delay-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
@@ -102,25 +139,31 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
           </p>
         </div>
 
-        <span className="text-xs font-mono px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-slate-300">
-          {scanning
-            ? 'Scanning…'
-            : durationMs !== null
-              ? `${matches.length} match${matches.length === 1 ? '' : 'es'} · ${durationMs.toFixed(2)} ms`
-              : 'Need ≥ 2 frames'}
+        <span
+          className={`scan-pill text-xs font-mono px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-slate-300 ${
+            scanning || (canScan && !resultsAreCurrent) ? 'is-scanning' : ''
+          }`}
+        >
+          {!canScan
+            ? 'Need ≥ 2 frames'
+            : scanning || !resultsAreCurrent
+              ? 'Scanning…'
+              : durationMs !== null
+                ? `${visibleMatches.length} match${visibleMatches.length === 1 ? '' : 'es'} · ${durationMs.toFixed(2)} ms`
+                : 'Need ≥ 2 frames'}
         </span>
       </div>
 
-      {!scanning && frames.length >= 2 && matches.length === 0 && (
+      {resultsAreCurrent && !scanning && visibleMatches.length === 0 && durationMs !== null && (
         <p className="text-xs text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
           No standard trailing checksum matched every frame. Try checking whether the checksum uses a
           custom init/poly, covers a non-trailing offset, or differs on a noisy/partial frame.
         </p>
       )}
 
-      {matches.length > 0 && (
+      {visibleMatches.length > 0 && (
         <div className="space-y-2">
-          {matches.map((match) => {
+          {visibleMatches.map((match) => {
             const key = matchKey(match);
             const isSelected = activeMatch !== null && matchKey(activeMatch) === key;
             const outLabel =
@@ -131,7 +174,7 @@ export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPa
             return (
               <div
                 key={key}
-                className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border px-3 py-2.5 transition ${
+                className={`panel flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border px-3 py-2.5 ${
                   isSelected
                     ? 'bg-violet-500/10 border-violet-400/60'
                     : 'bg-slate-950 border-slate-800 hover:border-slate-700'

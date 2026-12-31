@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { LIVE_CAPTURE_PACKET_CAP } from '../engine/captureBuffer';
+import { parseHexFrame } from '../engine/hex';
 import type { Packet } from '../transports/types';
 import { WebSerialAdapter } from '../transports/webSerial';
 import {
@@ -84,7 +86,11 @@ export function LiveCapturePanel({
   // Recording state
   const [recording, setRecording] = useState<'idle' | 'A' | 'B'>('idle');
   const recordingRef = useRef<'idle' | 'A' | 'B'>('idle');
-  recordingRef.current = recording;
+
+  const updateRecording = (next: 'idle' | 'A' | 'B') => {
+    recordingRef.current = next;
+    setRecording(next);
+  };
 
   // Serial settings
   const [baudPreset, setBaudPreset] = useState<string>('115200');
@@ -108,7 +114,10 @@ export function LiveCapturePanel({
   const serialRef = useRef<WebSerialAdapter | null>(null);
   const bleRef = useRef<WebBluetoothAdapter | null>(null);
   const onPacketRef = useRef(onPacket);
-  onPacketRef.current = onPacket;
+
+  useEffect(() => {
+    onPacketRef.current = onPacket;
+  }, [onPacket]);
 
   const effectiveBaud =
     baudPreset === 'custom' ? Number(customBaud) : Number(baudPreset);
@@ -150,6 +159,7 @@ export function LiveCapturePanel({
 
     const unsubSerialDisc = serial.onDisconnect(() => {
       setConnected(false);
+      recordingRef.current = 'idle';
       setRecording('idle');
       setDeviceName(null);
       setError('Serial device disconnected.');
@@ -157,6 +167,7 @@ export function LiveCapturePanel({
 
     const unsubBleDisc = ble.onDisconnect(() => {
       setConnected(false);
+      recordingRef.current = 'idle';
       setRecording('idle');
       setDeviceName(null);
       setServices([]);
@@ -239,7 +250,7 @@ export function LiveCapturePanel({
 
   const handleDisconnect = async () => {
     setError(null);
-    setRecording('idle');
+    updateRecording('idle');
     try {
       if (transport === 'serial') {
         await serialRef.current?.disconnect();
@@ -259,15 +270,12 @@ export function LiveCapturePanel({
 
   const handleSendTest = async () => {
     setError(null);
-    const cleaned = txInput.replace(/0x/gi, '').replace(/[^0-9a-fA-F]/g, '');
-    if (!cleaned || cleaned.length % 2 !== 0) {
-      setError('TX hex must contain an even number of hex digits.');
+    const parsed = parseHexFrame(txInput);
+    if (!parsed.ok) {
+      setError(parsed.error ?? 'TX hex is invalid.');
       return;
     }
-    const bytes = new Uint8Array(cleaned.length / 2);
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
-    }
+    const bytes = parsed.bytes;
     try {
       if (transport === 'serial') {
         await serialRef.current?.send(bytes);
@@ -298,7 +306,7 @@ export function LiveCapturePanel({
   const recentLog = packets.slice(-40).reverse();
 
   return (
-    <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
+    <section className="panel rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
@@ -529,7 +537,7 @@ export function LiveCapturePanel({
           )}
 
           <button
-            onClick={() => setRecording('A')}
+            onClick={() => updateRecording('A')}
             disabled={!connected}
             className={`px-3 py-2 rounded-lg text-xs font-medium border transition ${
               recording === 'A'
@@ -541,7 +549,7 @@ export function LiveCapturePanel({
           </button>
 
           <button
-            onClick={() => setRecording('B')}
+            onClick={() => updateRecording('B')}
             disabled={!connected}
             className={`px-3 py-2 rounded-lg text-xs font-medium border transition ${
               recording === 'B'
@@ -553,7 +561,7 @@ export function LiveCapturePanel({
           </button>
 
           <button
-            onClick={() => setRecording('idle')}
+            onClick={() => updateRecording('idle')}
             disabled={recording === 'idle'}
             className="px-3 py-2 rounded-lg text-xs bg-slate-950 text-slate-300 border border-slate-700 hover:border-slate-500 disabled:opacity-40 cursor-pointer"
           >
@@ -576,6 +584,7 @@ export function LiveCapturePanel({
           )}
           <span className="px-2 py-1 rounded bg-slate-950 border border-slate-800">
             A:{countA} · B:{countB} · Total:{packets.length}
+            {packets.length >= LIVE_CAPTURE_PACKET_CAP ? ` · latest ${LIVE_CAPTURE_PACKET_CAP}` : ''}
           </span>
         </div>
       </div>
@@ -646,7 +655,7 @@ export function LiveCapturePanel({
                 recentLog.map((pkt) => (
                   <div
                     key={pkt.id}
-                    className="flex items-center gap-2 text-slate-300 border-b border-slate-900 pb-0.5"
+                    className="packet-in flex items-center gap-2 text-slate-300 border-b border-slate-900 pb-0.5"
                   >
                     <span
                       className={`px-1.5 py-0.2 rounded text-[10px] font-sans font-semibold ${

@@ -1,15 +1,27 @@
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { Packet } from './transports/types';
-import { SAMPLES, SampleReplayAdapter } from './transports/sampleReplay';
+import { packetsFromSample, SAMPLES } from './transports/sampleReplay';
 import { analyzeDiff } from './engine/diff';
 import type { ByteRole } from './engine/diff';
 import { decodeSlice, formatNumber } from './engine/inspector';
 import type { ByteSpan } from './engine/inspector';
 import { parseHexLines } from './engine/importText';
+import { appendPacketCapped, LIVE_CAPTURE_PACKET_CAP } from './engine/captureBuffer';
+import {
+  hexLinesFromPackets,
+  packetsFromSession,
+  parseSavedSession,
+  serializeSession,
+} from './engine/session';
 import { ChecksumPanel } from './components/ChecksumPanel';
+import { FindingsPanel } from './components/FindingsPanel';
+import { GuideBanner } from './components/GuideBanner';
 import { LiveCapturePanel, type LiveCaptureState } from './components/LiveCapturePanel';
 import { RemoteBuilder } from './components/RemoteBuilder';
+import { Toast } from './components/Toast';
 import type { ChecksumMatch } from './engine/checksums';
+import { buildProtocolFindings, formatLabNotes } from './engine/findings';
+import { formatHexBytes } from './engine/hex';
 
 const ROLE_STYLES: Record<ByteRole, { label: string; cell: string; badge: string }> = {
   static: {
@@ -60,13 +72,66 @@ function parseNumericInput(raw: string, fallback: number): { value: number; vali
   return { value: parsed, valid: true };
 }
 
+function readSampleIdFromUrl(): string {
+  if (typeof window === 'undefined') return SAMPLES[0].id;
+  const requested = new URLSearchParams(window.location.search).get('sample');
+  return SAMPLES.some((sample) => sample.id === requested) ? requested! : SAMPLES[0].id;
+}
+
+function writeSampleIdToUrl(sampleId: string): void {
+  const url = new URL(window.location.href);
+  url.searchParams.set('sample', sampleId);
+  window.history.replaceState({}, '', url);
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
+function PacketTicker({ frames }: { frames: string[] }) {
+  if (frames.length === 0) return null;
+  const loop = [...frames, ...frames];
+  return (
+    <div className="packet-ticker mt-3 hidden sm:block" aria-hidden="true">
+      <div className="packet-ticker-track">
+        {loop.map((frame, index) => (
+          <span
+            key={`${frame}-${index}`}
+            className="font-mono text-[11px] text-slate-500 px-2 py-1 rounded-md border border-slate-800 bg-slate-950/70"
+          >
+            {frame}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const GUIDE_STORAGE_KEY = 'packet-rescue-guide';
+
 export default function App() {
   const [sourceMode, setSourceMode] = useState<'sample' | 'custom' | 'live'>('sample');
-  const [sampleId, setSampleId] = useState(SAMPLES[0].id);
-  const [packets, setPackets] = useState<Packet[]>([]);
+  const [sampleId, setSampleId] = useState(readSampleIdFromUrl);
+  const [guideOpen, setGuideOpen] = useState(() => {
+    try {
+      return localStorage.getItem(GUIDE_STORAGE_KEY) !== 'dismissed';
+    } catch {
+      return true;
+    }
+  });
+  const [copiedNotes, setCopiedNotes] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
+  const [capturedPackets, setCapturedPackets] = useState<Packet[]>([]);
   const [liveLabelA, setLiveLabelA] = useState('Live A');
   const [liveLabelB, setLiveLabelB] = useState('Live B');
   const [liveConfig, setLiveConfig] = useState<LiveCaptureState | undefined>(undefined);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [hoveredOffset, setHoveredOffset] = useState<number | null>(null);
+  const sessionFileRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const [selectedOffset, setSelectedOffset] = useState<number | null>(null);
   const [activeChecksum, setActiveChecksum] = useState<ChecksumMatch | null>(null);
@@ -80,7 +145,6 @@ export default function App() {
   const [importErrorsA, setImportErrorsA] = useState<string[]>([]);
   const [importErrorsB, setImportErrorsB] = useState<string[]>([]);
 
-  const adapterRef = useRef<SampleReplayAdapter>(new SampleReplayAdapter());
   const inspectorRef = useRef<HTMLElement | null>(null);
   const prevSelectedOffsetRef = useRef<number | null>(null);
 
@@ -89,22 +153,8 @@ export default function App() {
     [sampleId],
   );
 
-  useEffect(() => {
-    if (sourceMode !== 'sample') return;
-
-    const adapter = adapterRef.current;
-    const unsubscribe = adapter.onPacket((pkt) => {
-      setPackets((prev) => [...prev, pkt]);
-    });
-
-    setPackets([]);
-    setSelectedOffset(null);
-    adapter.loadSample(activeSample);
-
-    return () => {
-      unsubscribe();
-    };
-  }, [sourceMode, activeSample]);
+  const samplePackets = useMemo(() => packetsFromSample(activeSample), [activeSample]);
+  const packets = sourceMode === 'sample' ? samplePackets : capturedPackets;
 
   const handleAnalyzeCustom = () => {
     const parsedA = parseHexLines(rawA);
@@ -132,7 +182,7 @@ export default function App() {
     ];
 
     setSelectedOffset(null);
-    setPackets(nextPackets);
+    setCapturedPackets(nextPackets);
   };
 
   const handleFileUpload = async (
@@ -150,11 +200,81 @@ export default function App() {
     event.target.value = '';
   };
 
+  const handleSaveSession = () => {
+    const session = serializeSession({
+      sourceMode,
+      sampleId,
+      liveLabelA,
+      liveLabelB,
+      rawA,
+      rawB,
+      packets,
+    });
+    const blob = new Blob([JSON.stringify(session, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'packet-rescue-session.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setSessionError(null);
+    showToast('Session saved');
+  };
+
+  const showToast = (message: string) => {
+    setToast(message);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 1800);
+  };
+
+  const handleLoadSession = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    try {
+      const parsedJson: unknown = JSON.parse(await file.text());
+      const parsed = parseSavedSession(parsedJson);
+      if (!parsed.session) {
+        setSessionError(parsed.error ?? 'Could not read session file.');
+        return;
+      }
+
+      const restored = packetsFromSession(parsed.session);
+      setCapturedPackets(restored);
+      setLiveLabelA(parsed.session.liveLabelA);
+      setLiveLabelB(parsed.session.liveLabelB);
+      setRawA(parsed.session.rawA || hexLinesFromPackets(restored, 'A'));
+      setRawB(parsed.session.rawB || hexLinesFromPackets(restored, 'B'));
+      setSampleId(parsed.session.sampleId || SAMPLES[0].id);
+      setSelectedOffset(null);
+      setSessionError(null);
+
+      // Sample mode derives packets from the built-in replay, so restore captured
+      // work into Paste/Import unless the file was saved from a live capture.
+      setSourceMode(parsed.session.sourceMode === 'live' ? 'live' : 'custom');
+      showToast('Session loaded');
+    } catch {
+      setSessionError('Session file is not valid JSON.');
+    }
+  };
+
   const report = useMemo(() => analyzeDiff(packets), [packets]);
+  const findings = useMemo(
+    () => buildProtocolFindings(report, activeChecksum),
+    [report, activeChecksum],
+  );
   const alignedFrames = useMemo(
-  () => (report ? [...report.packetsA, ...report.packetsB].map((p) => p.bytes) : []),
-  [report],
-);
+    () => (report ? [...report.packetsA, ...report.packetsB].map((p) => p.bytes) : []),
+    [report],
+  );
 
   const effectiveSpan: ByteSpan = useMemo(() => {
     if (!report || selectedOffset === null) return span;
@@ -212,6 +332,89 @@ export default function App() {
     }
   }, [selectedOffset]);
 
+  useEffect(() => {
+    if (sourceMode === 'sample') writeSampleIdToUrl(sampleId);
+  }, [sourceMode, sampleId]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isTypingTarget(event.target) || !report) return;
+      if (event.key === 'Escape') {
+        setSelectedOffset(null);
+        return;
+      }
+      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        event.preventDefault();
+        setSelectedOffset((prev) => {
+          const current = prev ?? (event.key === 'ArrowRight' ? -1 : report.frameLength);
+          const next = event.key === 'ArrowRight' ? current + 1 : current - 1;
+          if (next < 0 || next >= report.frameLength) return prev;
+          return next;
+        });
+        return;
+      }
+      if (event.key === '1' || event.key === '2' || event.key === '4') {
+        const nextSpan = Number(event.key) as ByteSpan;
+        if (selectedOffset !== null && selectedOffset + nextSpan <= report.frameLength) {
+          setSpan(nextSpan);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [report, selectedOffset]);
+
+  const dismissGuide = () => {
+    setGuideOpen(false);
+    try {
+      localStorage.setItem(GUIDE_STORAGE_KEY, 'dismissed');
+    } catch {
+      // Ignore private-mode storage failures.
+    }
+  };
+
+  const handleCopyNotes = async () => {
+    if (!findings || !report) return;
+    const title =
+      sourceMode === 'sample'
+        ? activeSample.name
+        : sourceMode === 'live'
+          ? 'Live Capture'
+          : 'Imported Capture';
+    const notes = formatLabNotes(
+      title,
+      findings,
+      report.packetsA.map((pkt) => pkt.bytes),
+      report.packetsB.map((pkt) => pkt.bytes),
+      formatHexBytes,
+    );
+    try {
+      await navigator.clipboard.writeText(notes);
+      setCopiedNotes(true);
+      showToast('Lab notes copied');
+      window.setTimeout(() => setCopiedNotes(false), 1600);
+    } catch {
+      setCopiedNotes(false);
+    }
+  };
+
+  const handleCopyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedShare(true);
+      showToast('Demo link copied');
+      window.setTimeout(() => setCopiedShare(false), 1600);
+    } catch {
+      setCopiedShare(false);
+    }
+  };
+
   const labelA =
     sourceMode === 'sample'
       ? activeSample.actionALabel
@@ -225,23 +428,102 @@ export default function App() {
         ? liveLabelB
         : 'Imported B';
 
+  const tickerFrames = packets.slice(0, 10).map((pkt) => formatHexBytes(pkt.bytes));
+  const firstInterestingOffset =
+    report?.columns.find((col) => col.role !== 'static')?.index ?? 0;
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 px-6 py-8">
-      <div className="max-w-5xl mx-auto space-y-6">
-        <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-800 pb-5">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Packet Rescue Workbench</h1>
-            <p className="text-sm text-slate-400 mt-1">
-              Local-first Action A vs. Action B byte diffing — zero servers, zero API keys.
-            </p>
-          </div>
-          <span className="self-start sm:self-auto text-xs font-mono px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
-            v1.0 MVP · Zero-Server Workbench
-          </span>
-        </header>
+    <div className="workbench-shell min-h-screen text-slate-100">
+      <a className="skip-link" href="#workbench">
+        Skip to workbench
+      </a>
+      <div className="sticky-bar">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3">
+          <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Packet Rescue Workbench</h1>
+              <p className="hidden sm:block text-sm text-slate-400 mt-1">
+                Local-first packet diffing. Zero servers, zero API keys.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSaveSession}
+                className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 cursor-pointer"
+              >
+                Save session
+              </button>
+              <button
+                type="button"
+                onClick={() => sessionFileRef.current?.click()}
+                className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 cursor-pointer"
+              >
+                Load session
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyShareLink}
+                className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 cursor-pointer"
+              >
+                {copiedShare ? 'Link copied' : 'Copy demo link'}
+              </button>
+              <a
+                href="https://github.com/Narek0725/packet-rescue"
+                className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500"
+              >
+                GitHub
+              </a>
+              <input
+                ref={sessionFileRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleLoadSession}
+                className="hidden"
+              />
+              <span className="hidden sm:inline text-xs font-mono px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+                v1.0 · Zero-Server Workbench
+              </span>
+            </div>
+          </header>
+          <PacketTicker frames={tickerFrames} />
+          <nav className="mt-3 flex flex-wrap gap-2" aria-label="Workbench sections">
+            {[
+              ['#diff', 'Diff'],
+              ['#checksum', 'Checksum'],
+              ['#findings', 'Findings'],
+              ['#remote', 'Remote'],
+            ].map(([href, label]) => (
+              <a
+                key={href}
+                href={href}
+                className="nav-chip px-2.5 py-1 rounded-full text-[11px] border border-slate-800 bg-slate-950/70 text-slate-300 hover:border-emerald-400/50 hover:text-emerald-200"
+              >
+                {label}
+              </a>
+            ))}
+          </nav>
+        </div>
+      </div>
+
+      <div id="workbench" className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+        {sessionError && (
+          <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/40 rounded-lg px-3 py-2">
+            {sessionError}
+          </p>
+        )}
+
+        {guideOpen && sourceMode === 'sample' && (
+          <GuideBanner
+            sampleName={activeSample.name}
+            selectedOffset={selectedOffset}
+            onDismiss={dismissGuide}
+          />
+        )}
 
         {/* Source Switcher */}
-        <section className="flex flex-wrap gap-2">
+        <section className="panel panel-delay-1 flex flex-wrap gap-2">
           {SAMPLES.map((sample) => {
             const active = sourceMode === 'sample' && sample.id === activeSample.id;
             return (
@@ -250,6 +532,7 @@ export default function App() {
                 onClick={() => {
                   setSourceMode('sample');
                   setSampleId(sample.id);
+                  setSelectedOffset(null);
                 }}
                 className={`px-3.5 py-2 rounded-lg text-sm font-medium transition cursor-pointer border ${
                   active
@@ -264,7 +547,7 @@ export default function App() {
           <button
             onClick={() => {
               setSourceMode('custom');
-              setPackets([]);
+              setCapturedPackets([]);
               setSelectedOffset(null);
             }}
             className={`px-3.5 py-2 rounded-lg text-sm font-medium transition cursor-pointer border ${
@@ -278,7 +561,7 @@ export default function App() {
           <button
             onClick={() => {
               setSourceMode('live');
-              setPackets([]);
+              setCapturedPackets([]);
               setSelectedOffset(null);
             }}
             className={`px-3.5 py-2 rounded-lg text-sm font-medium transition cursor-pointer border ${
@@ -299,9 +582,9 @@ export default function App() {
             labelB={liveLabelB}
             onLabelAChange={setLiveLabelA}
             onLabelBChange={setLiveLabelB}
-            onPacket={(pkt) => setPackets((prev) => [...prev, pkt])}
+            onPacket={(pkt) => setCapturedPackets((prev) => appendPacketCapped(prev, pkt))}
             onClear={() => {
-              setPackets([]);
+              setCapturedPackets([]);
               setSelectedOffset(null);
             }}
             onConfigChange={setLiveConfig}
@@ -311,7 +594,7 @@ export default function App() {
 
         {/* Custom Import Panel */}
         {sourceMode === 'custom' && (
-          <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
+          <section className="panel rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
             <div className="space-y-1">
               <h2 className="text-sm font-semibold text-slate-100">
                 Paste or Load Hex Frames (Local Only)
@@ -398,7 +681,7 @@ export default function App() {
                   setRawB('');
                   setImportErrorsA([]);
                   setImportErrorsB([]);
-                  setPackets([]);
+                  setCapturedPackets([]);
                   setSelectedOffset(null);
                 }}
                 className="px-3 py-2 rounded-lg text-sm text-slate-400 hover:text-slate-200 border border-slate-800 cursor-pointer"
@@ -410,7 +693,7 @@ export default function App() {
         )}
 
         {/* Description + Legend */}
-        <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <section className="panel panel-delay-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1">
             <p className="text-sm text-slate-200">
               {sourceMode === 'sample'
@@ -422,6 +705,15 @@ export default function App() {
             <p className="text-xs text-slate-400">
               Click any byte offset below, then switch span to 1, 2, or 4 bytes to inspect endianness and scaling.
             </p>
+            {report && selectedOffset === null && (
+              <button
+                type="button"
+                onClick={() => setSelectedOffset(firstInterestingOffset)}
+                className="mt-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-400 text-slate-950 hover:bg-emerald-300 cursor-pointer"
+              >
+                Inspect first changed byte
+              </button>
+            )}
           </div>
           <div className="flex flex-wrap gap-2">
             {(Object.keys(ROLE_STYLES) as ByteRole[]).map((role) => (
@@ -436,6 +728,12 @@ export default function App() {
         </section>
 
         {/* Alignment Warnings */}
+        {sourceMode === 'live' && capturedPackets.length >= LIVE_CAPTURE_PACKET_CAP && (
+          <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+            Live capture keeps the latest {LIVE_CAPTURE_PACKET_CAP} frames so long sessions stay
+            responsive. Older packets are dropped first.
+          </p>
+        )}
         {report && report.skippedCount > 0 && (
           <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
             Skipped {report.skippedCount} frame(s) whose length did not match the dominant{' '}
@@ -449,8 +747,12 @@ export default function App() {
         )}
 
         {/* Byte Diff Matrix */}
-        {report && (
-          <section className="rounded-xl border border-slate-800 bg-slate-900/40 overflow-x-auto">
+        {report ? (
+          <section
+            id="diff"
+            key={`${sourceMode}-${sampleId}-${report.frameLength}`}
+            className="panel panel-delay-2 rounded-xl border border-slate-800 bg-slate-900/40 overflow-x-auto"
+          >
             <table className="w-full text-left border-collapse font-mono text-sm">
               <thead>
                 <tr className="border-b border-slate-800 text-xs text-slate-400">
@@ -459,8 +761,14 @@ export default function App() {
                     const selected = isInSelection(col.index);
                     const inChecksumIn = isInChecksumInput(col.index);
                     const inChecksumOut = isInChecksumOutput(col.index);
+                    const hovered = hoveredOffset === col.index;
                     return (
-                      <th key={col.index} className="py-2 px-1.5 text-center">
+                      <th
+                        key={col.index}
+                        className={`py-2 px-1.5 text-center ${hovered ? 'col-hover' : ''}`}
+                        onMouseEnter={() => setHoveredOffset(col.index)}
+                        onMouseLeave={() => setHoveredOffset(null)}
+                      >
                         <button
                           onClick={() =>
                             setSelectedOffset(selectedOffset === col.index ? null : col.index)
@@ -472,7 +780,9 @@ export default function App() {
                                 ? `Checksum input (${activeChecksum?.name})`
                                 : `Offset ${col.index}`
                           }
-                          className={`w-12 py-1 rounded-md cursor-pointer transition border ${
+                          className={`byte-cell w-12 py-1 rounded-md cursor-pointer border ${
+                            selected ? 'is-selected ' : ''
+                          }${
                             selected
                               ? 'bg-white text-slate-950 border-white font-bold'
                               : inChecksumOut
@@ -504,21 +814,33 @@ export default function App() {
               </thead>
               <tbody className="divide-y divide-slate-800/70">
                 {report.packetsA.map((pkt, rowIdx) => (
-                  <tr key={pkt.id} className="hover:bg-slate-800/30">
+                  <tr
+                    key={pkt.id}
+                    className="frame-row hover:bg-slate-800/30"
+                    style={{ ['--row' as string]: rowIdx }}
+                  >
                     <td className="py-2.5 px-4 font-sans text-xs text-sky-300">
                       A #{rowIdx + 1} <span className="text-slate-500">· {labelA}</span>
                     </td>
                     {report.columns.map((col) => {
                       const selected = isInSelection(col.index);
+                      const hovered = hoveredOffset === col.index;
                       return (
-                        <td key={col.index} className="py-2 px-1.5 text-center">
+                        <td
+                          key={col.index}
+                          className={`py-2 px-1.5 text-center ${hovered ? 'col-hover' : ''}`}
+                          onMouseEnter={() => setHoveredOffset(col.index)}
+                          onMouseLeave={() => setHoveredOffset(null)}
+                        >
                           <button
                             onClick={() =>
                               setSelectedOffset(selectedOffset === col.index ? null : col.index)
                             }
-                            className={`w-12 py-1.5 rounded-md border cursor-pointer transition ${
+                            className={`byte-cell w-12 py-1.5 rounded-md border cursor-pointer ${
                               ROLE_STYLES[col.role].cell
-                            } ${selected ? 'ring-2 ring-white/80' : ''}`}
+                            } ${selected ? 'is-selected ring-2 ring-white/80' : ''} ${
+                              col.role === 'changed' || col.role === 'tail' ? 'is-hot' : ''
+                            }`}
                           >
                             {toHex(pkt.bytes[col.index])}
                           </button>
@@ -529,21 +851,33 @@ export default function App() {
                 ))}
 
                 {report.packetsB.map((pkt, rowIdx) => (
-                  <tr key={pkt.id} className="hover:bg-slate-800/30">
+                  <tr
+                    key={pkt.id}
+                    className="frame-row hover:bg-slate-800/30"
+                    style={{ ['--row' as string]: report.packetsA.length + rowIdx }}
+                  >
                     <td className="py-2.5 px-4 font-sans text-xs text-orange-300">
                       B #{rowIdx + 1} <span className="text-slate-500">· {labelB}</span>
                     </td>
                     {report.columns.map((col) => {
                       const selected = isInSelection(col.index);
+                      const hovered = hoveredOffset === col.index;
                       return (
-                        <td key={col.index} className="py-2 px-1.5 text-center">
+                        <td
+                          key={col.index}
+                          className={`py-2 px-1.5 text-center ${hovered ? 'col-hover' : ''}`}
+                          onMouseEnter={() => setHoveredOffset(col.index)}
+                          onMouseLeave={() => setHoveredOffset(null)}
+                        >
                           <button
                             onClick={() =>
                               setSelectedOffset(selectedOffset === col.index ? null : col.index)
                             }
-                            className={`w-12 py-1.5 rounded-md border cursor-pointer transition ${
+                            className={`byte-cell w-12 py-1.5 rounded-md border cursor-pointer ${
                               ROLE_STYLES[col.role].cell
-                            } ${selected ? 'ring-2 ring-white/80' : ''}`}
+                            } ${selected ? 'is-selected ring-2 ring-white/80' : ''} ${
+                              col.role === 'changed' || col.role === 'tail' ? 'is-hot' : ''
+                            }`}
                           >
                             {toHex(pkt.bytes[col.index])}
                           </button>
@@ -555,6 +889,17 @@ export default function App() {
               </tbody>
             </table>
           </section>
+        ) : (
+          <section
+            id="diff"
+            className="panel rounded-xl border border-dashed border-slate-700 bg-slate-900/40 p-6 text-center space-y-2"
+          >
+            <p className="text-sm text-slate-200">No aligned frames yet</p>
+            <p className="text-xs text-slate-400">
+              Paste Action A and Action B frames, or start a live capture, then analyze to light up
+              the byte matrix.
+            </p>
+          </section>
         )}
 
         {/* Checksum & CRC Solver */}
@@ -564,11 +909,16 @@ export default function App() {
           onSelectMatch={setActiveChecksum}
         />
 
+        {findings && (
+          <FindingsPanel findings={findings} onCopyNotes={handleCopyNotes} copied={copiedNotes} />
+        )}
+
         {/* Multi-Byte & Scaling Inspector */}
         {report && selectedCol && selectedOffset !== null ? (
           <section
+            id="inspector"
             ref={inspectorRef}
-            className="rounded-xl border border-slate-700 bg-slate-900 p-5 space-y-5"
+            className="panel rounded-xl border border-slate-700 bg-slate-900 p-5 space-y-5"
           >
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
               <div className="flex flex-wrap items-center gap-3">
@@ -730,8 +1080,8 @@ export default function App() {
           </section>
         ) : (
           sourceMode === 'sample' && (
-            <p className="text-xs text-slate-500">
-              Hint for <span className="text-slate-300">{activeSample.name}</span>:{' '}
+            <p className="panel text-xs text-slate-400 rounded-xl border border-slate-800 bg-slate-900/50 px-4 py-3">
+              Hint for <span className="text-slate-200">{activeSample.name}</span>:{' '}
               {activeSample.hint}
             </p>
           )
@@ -750,7 +1100,19 @@ export default function App() {
           }
           liveConfig={sourceMode === 'live' ? liveConfig : undefined}
         />
+
+        <footer className="border-t border-slate-800 pt-4 pb-2 text-xs text-slate-500 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <p>Local-first · no servers · no analytics · MIT license</p>
+          <p>
+            <a className="text-slate-300 hover:text-white" href="https://github.com/Narek0725/packet-rescue">
+              Source on GitHub
+            </a>
+            {' · '}
+            Keyboard: ← → bytes, 1/2/4 span, Esc clear
+          </p>
+        </footer>
       </div>
+      <Toast message={toast} />
     </div>
   );
 }

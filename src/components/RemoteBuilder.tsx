@@ -5,7 +5,10 @@ import type { LiveCaptureState } from './LiveCapturePanel';
 import {
   buildControlFrame,
   buildRemoteHtml,
+  fitChecksumToFrame,
   formatHexBytes,
+  parseHexTemplate,
+  validateRemoteControls,
   type PayloadEncoding,
   type RemoteChecksumConfig,
   type RemoteControl,
@@ -37,15 +40,22 @@ const DEFAULT_CONTROL = (id: string, type: RemoteControlType): RemoteControl => 
   checksum: null,
 });
 
-function toChecksumConfig(match: ChecksumMatch | null): RemoteChecksumConfig | null {
+function toChecksumConfig(
+  match: ChecksumMatch | null,
+  hexTemplate?: string,
+): RemoteChecksumConfig | null {
   if (!match) return null;
-  return {
+  const config: RemoteChecksumConfig = {
     algoId: match.algoId,
     endian: match.endian,
     sliceStart: match.sliceStart,
     sliceEnd: match.sliceEnd,
     outOffset: match.outOffset,
   };
+  if (!hexTemplate) return config;
+  const parsed = parseHexTemplate(hexTemplate);
+  if (!parsed.ok) return config;
+  return fitChecksumToFrame(config, parsed.bytes.length);
 }
 
 const GITHUB_PAGES_SNIPPET = `## Deploy your exported remote on GitHub Pages (free HTTPS)
@@ -120,6 +130,9 @@ export function RemoteBuilder({
     [title, transport, baudRate, serviceUuid, writeCharUuid, notifyCharUuid, controls],
   );
 
+  const exportErrors = useMemo(() => validateRemoteControls(controls), [controls]);
+  const canExport = exportErrors.length === 0;
+
   const handlePrefill = () => {
     setTitle(`${sourceTitle} Remote`);
     if (liveConfig) {
@@ -130,7 +143,7 @@ export function RemoteBuilder({
       setNotifyCharUuid(liveConfig.notifyCharUuid);
     }
 
-    const cs = toChecksumConfig(activeChecksum);
+    const csFor = (hexTemplate: string) => toChecksumConfig(activeChecksum, hexTemplate);
     const frameA = report?.packetsA[0]?.bytes;
     const frameB = report?.packetsB[0]?.bytes;
     const firstChanged = report?.columns.find((c) => c.role === 'changed')?.index ?? 0;
@@ -142,7 +155,7 @@ export function RemoteBuilder({
         type: 'button',
         label: 'Action A',
         hexTemplate: formatHexBytes(frameA),
-        checksum: cs,
+        checksum: csFor(formatHexBytes(frameA)),
       });
     }
     if (frameB) {
@@ -151,7 +164,7 @@ export function RemoteBuilder({
         type: 'button',
         label: 'Action B',
         hexTemplate: formatHexBytes(frameB),
-        checksum: cs,
+        checksum: csFor(formatHexBytes(frameB)),
       });
       nextControls.push({
         id: 'prefill-slider',
@@ -165,7 +178,7 @@ export function RemoteBuilder({
         step: 1,
         scale: 1,
         unit: '',
-        checksum: cs,
+        checksum: csFor(formatHexBytes(frameB)),
       });
     }
     if (nextControls.length > 0) {
@@ -183,7 +196,7 @@ export function RemoteBuilder({
     const next: RemoteControl = {
       ...DEFAULT_CONTROL(id, type),
       hexTemplate: baseHex,
-      checksum: toChecksumConfig(activeChecksum),
+      checksum: toChecksumConfig(activeChecksum, baseHex),
     };
     setControls((prev) => [...prev, next]);
   };
@@ -197,6 +210,7 @@ export function RemoteBuilder({
   };
 
   const handleDownload = () => {
+    if (!canExport) return;
     const html = buildRemoteHtml(profile);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -224,14 +238,14 @@ export function RemoteBuilder({
   };
 
   return (
-    <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
+    <section id="remote" className="panel panel-delay-4 rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
             Remote Builder &amp; Standalone Offline Exporter
           </h2>
           <p className="text-xs text-slate-400">
-            Export a single zero-dependency <code className="font-mono">.html</code> remote with only the selected checksum function.
+            Export a single zero-dependency <code className="font-mono">.html</code> remote. Each control keeps its own checksum rule, matching the live preview.
           </p>
         </div>
 
@@ -244,12 +258,21 @@ export function RemoteBuilder({
           </button>
           <button
             onClick={handleDownload}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-400 text-slate-950 hover:bg-emerald-300 cursor-pointer"
+            disabled={!canExport}
+            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-400 text-slate-950 hover:bg-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             Download remote.html
           </button>
         </div>
       </div>
+
+      {exportErrors.length > 0 && (
+        <ul className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/40 rounded-lg px-3 py-2 space-y-0.5">
+          {exportErrors.map((err) => (
+            <li key={err}>{err}</li>
+          ))}
+        </ul>
+      )}
 
       {/* Remote Settings */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-lg bg-slate-950 border border-slate-800 p-3">
@@ -331,7 +354,9 @@ export function RemoteBuilder({
             </div>
           </div>
 
-          {controls.map((ctrl) => (
+          {controls.map((ctrl) => {
+            const hexState = parseHexTemplate(ctrl.hexTemplate);
+            return (
             <div
               key={ctrl.id}
               className="rounded-lg bg-slate-950 border border-slate-800 p-3 space-y-2.5"
@@ -347,7 +372,9 @@ export function RemoteBuilder({
                       checked={Boolean(ctrl.checksum)}
                       onChange={(e) =>
                         updateControl(ctrl.id, {
-                          checksum: e.target.checked ? toChecksumConfig(activeChecksum) : null,
+                          checksum: e.target.checked
+                            ? toChecksumConfig(activeChecksum, ctrl.hexTemplate)
+                            : null,
                         })
                       }
                       disabled={!activeChecksum && !ctrl.checksum}
@@ -380,8 +407,13 @@ export function RemoteBuilder({
                     type="text"
                     value={ctrl.hexTemplate}
                     onChange={(e) => updateControl(ctrl.id, { hexTemplate: e.target.value })}
-                    className="rounded-md bg-slate-900 border border-slate-700 px-2 py-1 font-mono text-xs text-slate-100 focus:outline-none"
+                    className={`rounded-md bg-slate-900 border px-2 py-1 font-mono text-xs text-slate-100 focus:outline-none ${
+                      hexState.ok ? 'border-slate-700' : 'border-rose-500'
+                    }`}
                   />
+                  {!hexState.ok && (
+                    <span className="text-rose-300">{hexState.error}</span>
+                  )}
                 </label>
               </div>
 
@@ -498,7 +530,8 @@ export function RemoteBuilder({
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Interactive Offline Preview */}
@@ -515,6 +548,11 @@ export function RemoteBuilder({
                   <button
                     key={ctrl.id}
                     onClick={() => {
+                      const parsed = parseHexTemplate(ctrl.hexTemplate);
+                      if (!parsed.ok) {
+                        setLastPreviewTx(parsed.error);
+                        return;
+                      }
                       const tx = buildControlFrame(ctrl);
                       setLastPreviewTx(formatHexBytes(tx));
                     }}
@@ -538,6 +576,11 @@ export function RemoteBuilder({
                       onChange={(e) => {
                         const checked = e.target.checked;
                         setPreviewValues((prev) => ({ ...prev, [ctrl.id]: checked ? 1 : 0 }));
+                        const parsed = parseHexTemplate(ctrl.hexTemplate);
+                        if (!parsed.ok) {
+                          setLastPreviewTx(parsed.error);
+                          return;
+                        }
                         const tx = buildControlFrame(
                           ctrl,
                           checked ? (ctrl.onValue ?? 255) : (ctrl.offValue ?? 0),
@@ -570,6 +613,11 @@ export function RemoteBuilder({
                     onChange={(e) => {
                       const next = Number(e.target.value);
                       setPreviewValues((prev) => ({ ...prev, [ctrl.id]: next }));
+                      const parsed = parseHexTemplate(ctrl.hexTemplate);
+                      if (!parsed.ok) {
+                        setLastPreviewTx(parsed.error);
+                        return;
+                      }
                       const tx = buildControlFrame(ctrl, next);
                       setLastPreviewTx(formatHexBytes(tx));
                     }}
@@ -580,7 +628,12 @@ export function RemoteBuilder({
             })}
           </div>
 
-          <div className="rounded-md bg-slate-900 border border-slate-800 px-2.5 py-2 font-mono text-xs">
+          <div
+            key={lastPreviewTx ?? 'idle'}
+            className={`rounded-md bg-slate-900 border border-slate-800 px-2.5 py-2 font-mono text-xs ${
+              lastPreviewTx ? 'tx-flash' : ''
+            }`}
+          >
             <span className="text-slate-500 mr-2">TX:</span>
             <span className="text-emerald-300 break-all">
               {lastPreviewTx ?? 'Click a button or drag a slider to preview'}
