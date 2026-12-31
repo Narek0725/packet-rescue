@@ -1,0 +1,138 @@
+import type { Packet, TransportAdapter } from './types';
+
+export interface SampleCapture {
+  id: string;
+  name: string;
+  description: string;
+  actionALabel: string;
+  actionBLabel: string;
+  hint: string;
+  framesA: string[];
+  framesB: string[];
+}
+
+export function parseHex(hex: string): Uint8Array {
+  const clean = hex.replace(/0x/gi, '').replace(/[^0-9a-fA-F]/g, '');
+  if (clean.length % 2 !== 0) {
+    throw new Error(`Odd hex length in "${hex}"`);
+  }
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+export const SAMPLES: SampleCapture[] = [
+  {
+    id: 'led-strip',
+    name: 'LED Strip (XOR)',
+    description: '6-byte brightness command with a trailing 1-byte XOR checksum.',
+    actionALabel: 'Light Off (0%)',
+    actionBLabel: 'Bright (50% / 100%)',
+    hint: 'Byte 2 is brightness (0x00 vs 0x80, 0xFF). Byte 5 is XOR of bytes 0..4.',
+    framesA: [
+      'AA 03 00 00 55 FC',
+      'AA 03 00 00 55 FC',
+    ],
+    framesB: [
+      'AA 03 80 00 55 7C',
+      'AA 03 FF 00 55 03',
+    ],
+  },
+  {
+    id: 'scooter-telemetry',
+    name: 'E-Scooter (Counter + Sum)',
+    description: '7-byte telemetry with rolling seq counter, uint16 LE speed, and Sum mod 256.',
+    actionALabel: 'Stopped (0.0 km/h)',
+    actionBLabel: 'Cruising (28.0 km/h)',
+    hint: 'Byte 2 increments every frame (+1). Bytes 3–4 are 280 (0x0118) in little-endian. Byte 6 is Sum mod 256.',
+    framesA: [
+      '55 AA 01 00 00 18 18',
+      '55 AA 02 00 00 18 19',
+      '55 AA 03 00 00 18 1A',
+    ],
+    framesB: [
+      '55 AA 04 18 01 18 34',
+      '55 AA 05 18 01 18 35',
+      '55 AA 06 18 01 18 36',
+    ],
+  },
+  {
+    id: 'modbus-rtu',
+    name: 'Modbus RTU (CRC-16)',
+    description: '8-byte register write command with trailing CRC-16/MODBUS (LSB first).',
+    actionALabel: 'Value 0',
+    actionBLabel: 'Values 1, 2, 3',
+    hint: 'Byte 5 holds the written value (0 → 1, 2, 3). Bytes 6–7 are CRC-16/MODBUS little-endian.',
+    framesA: [
+      '01 06 00 01 00 00 D8 0A',
+      '01 06 00 01 00 00 D8 0A',
+    ],
+    framesB: [
+      '01 06 00 01 00 01 19 CA',
+      '01 06 00 01 00 02 59 CB',
+      '01 06 00 01 00 03 98 0B',
+    ],
+  },
+];
+
+export class SampleReplayAdapter implements TransportAdapter {
+  readonly kind = 'sample' as const;
+  private listeners = new Set<(pkt: Packet) => void>();
+
+  async connect(): Promise<void> {
+    // No hardware needed for sample replay mode.
+  }
+
+  async disconnect(): Promise<void> {
+    // Nothing to close.
+  }
+
+  async send(bytes: Uint8Array): Promise<void> {
+    this.emit({
+      id: `tx-${performance.now()}-${Math.random().toString(16).slice(2, 6)}`,
+      ts: performance.now(),
+      dir: 'tx',
+      bytes,
+    });
+  }
+
+  onPacket(cb: (pkt: Packet) => void): () => void {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  }
+
+  loadSample(sample: SampleCapture): void {
+    let seq = 0;
+    const baseTs = performance.now();
+
+    for (const hex of sample.framesA) {
+      this.emit({
+        id: `${sample.id}-A-${seq++}`,
+        ts: baseTs + seq * 20,
+        dir: 'rx',
+        bytes: parseHex(hex),
+        label: 'A',
+      });
+    }
+
+    for (const hex of sample.framesB) {
+      this.emit({
+        id: `${sample.id}-B-${seq++}`,
+        ts: baseTs + seq * 20,
+        dir: 'rx',
+        bytes: parseHex(hex),
+        label: 'B',
+      });
+    }
+  }
+
+  private emit(pkt: Packet): void {
+    for (const cb of this.listeners) {
+      cb(pkt);
+    }
+  }
+}

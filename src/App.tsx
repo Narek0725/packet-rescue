@@ -1,0 +1,756 @@
+import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import type { Packet } from './transports/types';
+import { SAMPLES, SampleReplayAdapter } from './transports/sampleReplay';
+import { analyzeDiff } from './engine/diff';
+import type { ByteRole } from './engine/diff';
+import { decodeSlice, formatNumber } from './engine/inspector';
+import type { ByteSpan } from './engine/inspector';
+import { parseHexLines } from './engine/importText';
+import { ChecksumPanel } from './components/ChecksumPanel';
+import { LiveCapturePanel, type LiveCaptureState } from './components/LiveCapturePanel';
+import { RemoteBuilder } from './components/RemoteBuilder';
+import type { ChecksumMatch } from './engine/checksums';
+
+const ROLE_STYLES: Record<ByteRole, { label: string; cell: string; badge: string }> = {
+  static: {
+    label: 'Static',
+    cell: 'text-slate-500 border-slate-800/70 bg-slate-900/30',
+    badge: 'bg-slate-800 text-slate-400',
+  },
+  changed: {
+    label: 'Changed (Payload?)',
+    cell: 'text-amber-200 border-amber-500/50 bg-amber-500/15 font-semibold',
+    badge: 'bg-amber-500/20 text-amber-300 border border-amber-500/40',
+  },
+  counter: {
+    label: 'Counter (+step)',
+    cell: 'text-cyan-200 border-cyan-500/50 border-dashed bg-cyan-500/10',
+    badge: 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40',
+  },
+  tail: {
+    label: 'Tail (Checksum?)',
+    cell: 'text-violet-200 border-violet-500/50 bg-violet-500/15 font-semibold',
+    badge: 'bg-violet-500/20 text-violet-300 border border-violet-500/40',
+  },
+};
+
+const toHex = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
+const toBin = (n: number) => n.toString(2).padStart(8, '0');
+const sliceHex = (bytes: Uint8Array) => Array.from(bytes).map(toHex).join(' ');
+
+function getUniqueSlices(packets: Packet[], start: number, span: ByteSpan): Uint8Array[] {
+  const seen = new Set<string>();
+  const out: Uint8Array[] = [];
+  for (const pkt of packets) {
+    if (start + span > pkt.bytes.length) continue;
+    const slice = pkt.bytes.slice(start, start + span);
+    const key = Array.from(slice).map(toHex).join('');
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(slice);
+    }
+  }
+  return out;
+}
+
+function parseNumericInput(raw: string, fallback: number): { value: number; valid: boolean } {
+  if (raw.trim() === '') return { value: fallback, valid: true };
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return { value: fallback, valid: false };
+  return { value: parsed, valid: true };
+}
+
+export default function App() {
+  const [sourceMode, setSourceMode] = useState<'sample' | 'custom' | 'live'>('sample');
+  const [sampleId, setSampleId] = useState(SAMPLES[0].id);
+  const [packets, setPackets] = useState<Packet[]>([]);
+  const [liveLabelA, setLiveLabelA] = useState('Live A');
+  const [liveLabelB, setLiveLabelB] = useState('Live B');
+  const [liveConfig, setLiveConfig] = useState<LiveCaptureState | undefined>(undefined);
+
+  const [selectedOffset, setSelectedOffset] = useState<number | null>(null);
+  const [activeChecksum, setActiveChecksum] = useState<ChecksumMatch | null>(null);
+  const [span, setSpan] = useState<ByteSpan>(1);
+  const [scaleInput, setScaleInput] = useState('1');
+  const [offsetInput, setOffsetInput] = useState('0');
+  const [unitInput, setUnitInput] = useState('');
+
+  const [rawA, setRawA] = useState('AA 03 00 00 55 FC\nAA 03 00 00 55 FC');
+  const [rawB, setRawB] = useState('AA 03 80 00 55 7C\nAA 03 FF 00 55 03');
+  const [importErrorsA, setImportErrorsA] = useState<string[]>([]);
+  const [importErrorsB, setImportErrorsB] = useState<string[]>([]);
+
+  const adapterRef = useRef<SampleReplayAdapter>(new SampleReplayAdapter());
+  const inspectorRef = useRef<HTMLElement | null>(null);
+  const prevSelectedOffsetRef = useRef<number | null>(null);
+
+  const activeSample = useMemo(
+    () => SAMPLES.find((s) => s.id === sampleId) ?? SAMPLES[0],
+    [sampleId],
+  );
+
+  useEffect(() => {
+    if (sourceMode !== 'sample') return;
+
+    const adapter = adapterRef.current;
+    const unsubscribe = adapter.onPacket((pkt) => {
+      setPackets((prev) => [...prev, pkt]);
+    });
+
+    setPackets([]);
+    setSelectedOffset(null);
+    adapter.loadSample(activeSample);
+
+    return () => {
+      unsubscribe();
+    };
+  }, [sourceMode, activeSample]);
+
+  const handleAnalyzeCustom = () => {
+    const parsedA = parseHexLines(rawA);
+    const parsedB = parseHexLines(rawB);
+    setImportErrorsA(parsedA.errors);
+    setImportErrorsB(parsedB.errors);
+
+    const baseTs = performance.now();
+    let seq = 0;
+    const nextPackets: Packet[] = [
+      ...parsedA.frames.map((bytes) => ({
+        id: `custom-A-${seq++}`,
+        ts: baseTs + seq * 10,
+        dir: 'rx' as const,
+        bytes,
+        label: 'A' as const,
+      })),
+      ...parsedB.frames.map((bytes) => ({
+        id: `custom-B-${seq++}`,
+        ts: baseTs + seq * 10,
+        dir: 'rx' as const,
+        bytes,
+        label: 'B' as const,
+      })),
+    ];
+
+    setSelectedOffset(null);
+    setPackets(nextPackets);
+  };
+
+  const handleFileUpload = async (
+    event: ChangeEvent<HTMLInputElement>,
+    target: 'A' | 'B',
+  ) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    if (target === 'A') {
+      setRawA(text);
+    } else {
+      setRawB(text);
+    }
+    event.target.value = '';
+  };
+
+  const report = useMemo(() => analyzeDiff(packets), [packets]);
+  const alignedFrames = useMemo(
+  () => (report ? [...report.packetsA, ...report.packetsB].map((p) => p.bytes) : []),
+  [report],
+);
+
+  const effectiveSpan: ByteSpan = useMemo(() => {
+    if (!report || selectedOffset === null) return span;
+    if (selectedOffset + span <= report.frameLength) return span;
+    if (selectedOffset + 2 <= report.frameLength) return 2;
+    return 1;
+  }, [report, selectedOffset, span]);
+
+  const selectedCol =
+    report && selectedOffset !== null ? report.columns[selectedOffset] ?? null : null;
+
+  const scaleState = useMemo(() => parseNumericInput(scaleInput, 1), [scaleInput]);
+  const offsetState = useMemo(() => parseNumericInput(offsetInput, 0), [offsetInput]);
+  const showScaled = scaleState.value !== 1 || offsetState.value !== 0;
+  const trimmedUnit = unitInput.trim();
+
+  const slicesA = useMemo(() => {
+    if (!report || selectedOffset === null) return [];
+    return getUniqueSlices(report.packetsA, selectedOffset, effectiveSpan);
+  }, [report, selectedOffset, effectiveSpan]);
+
+  const slicesB = useMemo(() => {
+    if (!report || selectedOffset === null) return [];
+    return getUniqueSlices(report.packetsB, selectedOffset, effectiveSpan);
+  }, [report, selectedOffset, effectiveSpan]);
+
+  const isInSelection = (index: number) =>
+    selectedOffset !== null && index >= selectedOffset && index < selectedOffset + effectiveSpan;
+
+  const isInChecksumInput = (index: number) =>
+    activeChecksum !== null &&
+    index >= activeChecksum.sliceStart &&
+    index < activeChecksum.sliceEnd;
+
+  const isInChecksumOutput = (index: number) =>
+    activeChecksum !== null &&
+    index >= activeChecksum.outOffset &&
+    index < activeChecksum.outOffset + activeChecksum.widthBytes;
+
+  const selectedUniqueRoles: ByteRole[] = useMemo(() => {
+    if (!report || selectedOffset === null) return [];
+    const seen = new Set<ByteRole>();
+    for (let i = selectedOffset; i < selectedOffset + effectiveSpan; i++) {
+      const col = report.columns[i];
+      if (col) seen.add(col.role);
+    }
+    return Array.from(seen);
+  }, [report, selectedOffset, effectiveSpan]);
+
+  useEffect(() => {
+    const prev = prevSelectedOffsetRef.current;
+    prevSelectedOffsetRef.current = selectedOffset;
+    if (prev === null && selectedOffset !== null && inspectorRef.current) {
+      inspectorRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [selectedOffset]);
+
+  const labelA =
+    sourceMode === 'sample'
+      ? activeSample.actionALabel
+      : sourceMode === 'live'
+        ? liveLabelA
+        : 'Imported A';
+  const labelB =
+    sourceMode === 'sample'
+      ? activeSample.actionBLabel
+      : sourceMode === 'live'
+        ? liveLabelB
+        : 'Imported B';
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 px-6 py-8">
+      <div className="max-w-5xl mx-auto space-y-6">
+        <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-800 pb-5">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">Packet Rescue Workbench</h1>
+            <p className="text-sm text-slate-400 mt-1">
+              Local-first Action A vs. Action B byte diffing — zero servers, zero API keys.
+            </p>
+          </div>
+          <span className="self-start sm:self-auto text-xs font-mono px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+            v1.0 MVP · Zero-Server Workbench
+          </span>
+        </header>
+
+        {/* Source Switcher */}
+        <section className="flex flex-wrap gap-2">
+          {SAMPLES.map((sample) => {
+            const active = sourceMode === 'sample' && sample.id === activeSample.id;
+            return (
+              <button
+                key={sample.id}
+                onClick={() => {
+                  setSourceMode('sample');
+                  setSampleId(sample.id);
+                }}
+                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition cursor-pointer border ${
+                  active
+                    ? 'bg-slate-100 text-slate-950 border-slate-100'
+                    : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-600'
+                }`}
+              >
+                {sample.name}
+              </button>
+            );
+          })}
+          <button
+            onClick={() => {
+              setSourceMode('custom');
+              setPackets([]);
+              setSelectedOffset(null);
+            }}
+            className={`px-3.5 py-2 rounded-lg text-sm font-medium transition cursor-pointer border ${
+              sourceMode === 'custom'
+                ? 'bg-emerald-300 text-slate-950 border-emerald-300'
+                : 'bg-slate-900 text-emerald-300 border-emerald-500/40 hover:border-emerald-400'
+            }`}
+          >
+            Paste / Import (.hex / .csv)
+          </button>
+          <button
+            onClick={() => {
+              setSourceMode('live');
+              setPackets([]);
+              setSelectedOffset(null);
+            }}
+            className={`px-3.5 py-2 rounded-lg text-sm font-medium transition cursor-pointer border ${
+              sourceMode === 'live'
+                ? 'bg-sky-300 text-slate-950 border-sky-300'
+                : 'bg-slate-900 text-sky-300 border-sky-500/40 hover:border-sky-400'
+            }`}
+          >
+            Live Device (Serial / BLE)
+          </button>
+        </section>
+
+        {/* Live Hardware Capture Panel */}
+        {sourceMode === 'live' && (
+          <LiveCapturePanel
+            packets={packets}
+            labelA={liveLabelA}
+            labelB={liveLabelB}
+            onLabelAChange={setLiveLabelA}
+            onLabelBChange={setLiveLabelB}
+            onPacket={(pkt) => setPackets((prev) => [...prev, pkt])}
+            onClear={() => {
+              setPackets([]);
+              setSelectedOffset(null);
+            }}
+            onConfigChange={setLiveConfig}
+            onBackToSamples={() => setSourceMode('sample')}
+          />
+        )}
+
+        {/* Custom Import Panel */}
+        {sourceMode === 'custom' && (
+          <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-slate-100">
+                Paste or Load Hex Frames (Local Only)
+              </h2>
+              <p className="text-xs text-slate-400">
+                One frame per line. Spaces, commas, semicolons, <code className="font-mono">0x</code>{' '}
+                prefixes, and <code className="font-mono">#</code> / <code className="font-mono">//</code>{' '}
+                comments are accepted.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-sky-300">Action A Frames</label>
+                  <label className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer underline">
+                    Load file
+                    <input
+                      type="file"
+                      accept=".hex,.csv,.txt,.log"
+                      onChange={(e) => handleFileUpload(e, 'A')}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                <textarea
+                  value={rawA}
+                  onChange={(e) => setRawA(e.target.value)}
+                  rows={5}
+                  spellCheck={false}
+                  placeholder="AA 03 00 00 55 FC"
+                  className="w-full rounded-lg bg-slate-950 border border-slate-800 p-3 font-mono text-xs text-slate-200 focus:outline-none focus:border-sky-500/60"
+                />
+                {importErrorsA.length > 0 && (
+                  <ul className="text-xs text-rose-300 space-y-0.5">
+                    {importErrorsA.map((err, idx) => (
+                      <li key={idx}>{err}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-orange-300">Action B Frames</label>
+                  <label className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer underline">
+                    Load file
+                    <input
+                      type="file"
+                      accept=".hex,.csv,.txt,.log"
+                      onChange={(e) => handleFileUpload(e, 'B')}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                <textarea
+                  value={rawB}
+                  onChange={(e) => setRawB(e.target.value)}
+                  rows={5}
+                  spellCheck={false}
+                  placeholder="AA 03 80 00 55 7C"
+                  className="w-full rounded-lg bg-slate-950 border border-slate-800 p-3 font-mono text-xs text-slate-200 focus:outline-none focus:border-orange-500/60"
+                />
+                {importErrorsB.length > 0 && (
+                  <ul className="text-xs text-rose-300 space-y-0.5">
+                    {importErrorsB.map((err, idx) => (
+                      <li key={idx}>{err}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                onClick={handleAnalyzeCustom}
+                className="px-4 py-2 rounded-lg text-sm font-medium bg-emerald-400 text-slate-950 hover:bg-emerald-300 transition cursor-pointer"
+              >
+                Analyze Frames
+              </button>
+              <button
+                onClick={() => {
+                  setRawA('');
+                  setRawB('');
+                  setImportErrorsA([]);
+                  setImportErrorsB([]);
+                  setPackets([]);
+                  setSelectedOffset(null);
+                }}
+                className="px-3 py-2 rounded-lg text-sm text-slate-400 hover:text-slate-200 border border-slate-800 cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Description + Legend */}
+        <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-sm text-slate-200">
+              {sourceMode === 'sample'
+                ? activeSample.description
+                : report
+                  ? `Aligned ${report.packetsA.length + report.packetsB.length} frame(s) at ${report.frameLength} bytes.`
+                  : 'Paste frames above and click Analyze Frames to diff bytes.'}
+            </p>
+            <p className="text-xs text-slate-400">
+              Click any byte offset below, then switch span to 1, 2, or 4 bytes to inspect endianness and scaling.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(ROLE_STYLES) as ByteRole[]).map((role) => (
+              <span
+                key={role}
+                className={`text-xs px-2.5 py-1 rounded-full ${ROLE_STYLES[role].badge}`}
+              >
+                {ROLE_STYLES[role].label}
+              </span>
+            ))}
+          </div>
+        </section>
+
+        {/* Alignment Warnings */}
+        {report && report.skippedCount > 0 && (
+          <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+            Skipped {report.skippedCount} frame(s) whose length did not match the dominant{' '}
+            {report.frameLength}-byte frame length.
+          </p>
+        )}
+        {report && (report.packetsA.length === 0 || report.packetsB.length === 0) && (
+          <p className="text-xs text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-3 py-2">
+            Add frames to both Action A and Action B to highlight cross-action differences.
+          </p>
+        )}
+
+        {/* Byte Diff Matrix */}
+        {report && (
+          <section className="rounded-xl border border-slate-800 bg-slate-900/40 overflow-x-auto">
+            <table className="w-full text-left border-collapse font-mono text-sm">
+              <thead>
+                <tr className="border-b border-slate-800 text-xs text-slate-400">
+                  <th className="py-3 px-4 w-44 font-sans font-medium">Group / Frame</th>
+                  {report.columns.map((col) => {
+                    const selected = isInSelection(col.index);
+                    const inChecksumIn = isInChecksumInput(col.index);
+                    const inChecksumOut = isInChecksumOutput(col.index);
+                    return (
+                      <th key={col.index} className="py-2 px-1.5 text-center">
+                        <button
+                          onClick={() =>
+                            setSelectedOffset(selectedOffset === col.index ? null : col.index)
+                          }
+                          title={
+                            inChecksumOut
+                              ? `Checksum output (${activeChecksum?.name})`
+                              : inChecksumIn
+                                ? `Checksum input (${activeChecksum?.name})`
+                                : `Offset ${col.index}`
+                          }
+                          className={`w-12 py-1 rounded-md cursor-pointer transition border ${
+                            selected
+                              ? 'bg-white text-slate-950 border-white font-bold'
+                              : inChecksumOut
+                                ? 'bg-violet-500/25 text-violet-200 border-violet-400/70'
+                                : inChecksumIn
+                                  ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/50'
+                                  : 'hover:bg-slate-800 border-transparent text-slate-400'
+                          }`}
+                        >
+                          [{col.index}]
+                          {(inChecksumIn || inChecksumOut) && (
+                            <span
+                              className={`block text-[9px] leading-tight font-sans font-semibold tracking-wider uppercase ${
+                                selected
+                                  ? 'text-slate-700'
+                                  : inChecksumOut
+                                    ? 'text-violet-300'
+                                    : 'text-emerald-300'
+                              }`}
+                            >
+                              {inChecksumOut ? 'CHK' : 'IN'}
+                            </span>
+                          )}
+                        </button>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {report.packetsA.map((pkt, rowIdx) => (
+                  <tr key={pkt.id} className="hover:bg-slate-800/30">
+                    <td className="py-2.5 px-4 font-sans text-xs text-sky-300">
+                      A #{rowIdx + 1} <span className="text-slate-500">· {labelA}</span>
+                    </td>
+                    {report.columns.map((col) => {
+                      const selected = isInSelection(col.index);
+                      return (
+                        <td key={col.index} className="py-2 px-1.5 text-center">
+                          <button
+                            onClick={() =>
+                              setSelectedOffset(selectedOffset === col.index ? null : col.index)
+                            }
+                            className={`w-12 py-1.5 rounded-md border cursor-pointer transition ${
+                              ROLE_STYLES[col.role].cell
+                            } ${selected ? 'ring-2 ring-white/80' : ''}`}
+                          >
+                            {toHex(pkt.bytes[col.index])}
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+
+                {report.packetsB.map((pkt, rowIdx) => (
+                  <tr key={pkt.id} className="hover:bg-slate-800/30">
+                    <td className="py-2.5 px-4 font-sans text-xs text-orange-300">
+                      B #{rowIdx + 1} <span className="text-slate-500">· {labelB}</span>
+                    </td>
+                    {report.columns.map((col) => {
+                      const selected = isInSelection(col.index);
+                      return (
+                        <td key={col.index} className="py-2 px-1.5 text-center">
+                          <button
+                            onClick={() =>
+                              setSelectedOffset(selectedOffset === col.index ? null : col.index)
+                            }
+                            className={`w-12 py-1.5 rounded-md border cursor-pointer transition ${
+                              ROLE_STYLES[col.role].cell
+                            } ${selected ? 'ring-2 ring-white/80' : ''}`}
+                          >
+                            {toHex(pkt.bytes[col.index])}
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
+        {/* Checksum & CRC Solver */}
+        <ChecksumPanel
+          frames={alignedFrames}
+          activeMatch={activeChecksum}
+          onSelectMatch={setActiveChecksum}
+        />
+
+        {/* Multi-Byte & Scaling Inspector */}
+        {report && selectedCol && selectedOffset !== null ? (
+          <section
+            ref={inspectorRef}
+            className="rounded-xl border border-slate-700 bg-slate-900 p-5 space-y-5"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="font-semibold text-base">
+                  Offset{' '}
+                  <span className="font-mono">
+                    {effectiveSpan === 1
+                      ? `[${selectedOffset}]`
+                      : `[${selectedOffset}..${selectedOffset + effectiveSpan - 1}]`}
+                  </span>
+                </h2>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {selectedUniqueRoles.map((role) => (
+                    <span
+                      key={role}
+                      className={`text-xs px-2.5 py-1 rounded-full ${ROLE_STYLES[role].badge}`}
+                    >
+                      {ROLE_STYLES[role].label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-slate-400 mr-1">Span:</span>
+                {([1, 2, 4] as const).map((s) => {
+                  const disabled = selectedOffset + s > report.frameLength;
+                  const active = effectiveSpan === s;
+                  return (
+                    <button
+                      key={s}
+                      disabled={disabled}
+                      onClick={() => setSpan(s)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-mono border transition ${
+                        active
+                          ? 'bg-white text-slate-950 border-white font-bold cursor-pointer'
+                          : disabled
+                            ? 'bg-slate-950 text-slate-600 border-slate-800 cursor-not-allowed'
+                            : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500 cursor-pointer'
+                      }`}
+                    >
+                      {s}B
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Linear Scaling Controls */}
+            <div className="flex flex-wrap items-end gap-3 rounded-lg bg-slate-950 border border-slate-800 p-3">
+              <span className="text-xs text-slate-400 pb-1.5 font-mono">
+                value = raw × scale + offset
+              </span>
+              <label className="flex flex-col gap-1 text-xs text-slate-400">
+                Scale
+                <input
+                  type="text"
+                  value={scaleInput}
+                  onChange={(e) => setScaleInput(e.target.value)}
+                  className={`w-24 rounded-md bg-slate-900 border px-2 py-1 font-mono text-xs text-slate-100 focus:outline-none ${
+                    scaleState.valid ? 'border-slate-700' : 'border-rose-500'
+                  }`}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-slate-400">
+                Offset
+                <input
+                  type="text"
+                  value={offsetInput}
+                  onChange={(e) => setOffsetInput(e.target.value)}
+                  className={`w-24 rounded-md bg-slate-900 border px-2 py-1 font-mono text-xs text-slate-100 focus:outline-none ${
+                    offsetState.valid ? 'border-slate-700' : 'border-rose-500'
+                  }`}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-slate-400">
+                Unit
+                <input
+                  type="text"
+                  value={unitInput}
+                  onChange={(e) => setUnitInput(e.target.value)}
+                  placeholder="km/h, °C, V"
+                  className="w-28 rounded-md bg-slate-900 border border-slate-700 px-2 py-1 font-mono text-xs text-slate-100 focus:outline-none"
+                />
+              </label>
+              {showScaled && (
+                <button
+                  onClick={() => {
+                    setScaleInput('1');
+                    setOffsetInput('0');
+                    setUnitInput('');
+                  }}
+                  className="text-xs text-slate-400 hover:text-slate-200 underline pb-1.5 cursor-pointer"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-mono text-xs">
+              {[
+                { title: `Action A · ${labelA}`, color: 'text-sky-300', slices: slicesA },
+                { title: `Action B · ${labelB}`, color: 'text-orange-300', slices: slicesB },
+              ].map((group) => (
+                <div
+                  key={group.title}
+                  className="rounded-lg bg-slate-950 border border-slate-800 p-3 space-y-3"
+                >
+                  <div className={`font-sans font-medium ${group.color}`}>{group.title}</div>
+                  {group.slices.length === 0 ? (
+                    <p className="text-slate-500 font-sans">No frames in this group.</p>
+                  ) : (
+                    group.slices.map((slice) => {
+                      const decoded = decodeSlice(slice, 0, effectiveSpan);
+                      return (
+                        <div
+                          key={sliceHex(slice)}
+                          className="border-t border-slate-800/80 pt-2.5 first:border-t-0 first:pt-0 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between text-slate-200">
+                            <span>0x{sliceHex(slice)}</span>
+                            {effectiveSpan === 1 && (
+                              <span className="text-slate-500">0b{toBin(slice[0])}</span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-slate-400">
+                            {decoded.map((field) => {
+                              const scaled =
+                                showScaled && field.numericValue !== null
+                                  ? formatNumber(
+                                      field.numericValue * scaleState.value + offsetState.value,
+                                    )
+                                  : null;
+                              return (
+                                <div key={field.label} className="flex justify-between gap-2">
+                                  <span className="text-slate-500">{field.label}</span>
+                                  <span className="text-slate-200 text-right">
+                                    {scaled !== null ? (
+                                      <>
+                                        {scaled}
+                                        {trimmedUnit ? ` ${trimmedUnit}` : ''}{' '}
+                                        <span className="text-slate-500">({field.display})</span>
+                                      </>
+                                    ) : (
+                                      field.display
+                                    )}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : (
+          sourceMode === 'sample' && (
+            <p className="text-xs text-slate-500">
+              Hint for <span className="text-slate-300">{activeSample.name}</span>:{' '}
+              {activeSample.hint}
+            </p>
+          )
+        )}
+
+        {/* Remote Builder & Standalone Exporter */}
+        <RemoteBuilder
+          report={report}
+          activeChecksum={activeChecksum}
+          sourceTitle={
+            sourceMode === 'sample'
+              ? activeSample.name
+              : sourceMode === 'live'
+                ? 'Live Capture'
+                : 'Imported Capture'
+          }
+          liveConfig={sourceMode === 'live' ? liveConfig : undefined}
+        />
+      </div>
+    </div>
+  );
+}

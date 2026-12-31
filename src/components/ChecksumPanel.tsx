@@ -1,0 +1,178 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ChecksumMatch } from '../engine/checksums';
+import type { CrcWorkerRequest, CrcWorkerResponse } from '../engine/crc.worker';
+
+interface ChecksumPanelProps {
+  frames: Uint8Array[];
+  activeMatch: ChecksumMatch | null;
+  onSelectMatch: (match: ChecksumMatch | null) => void;
+}
+
+const CONFIDENCE_STYLES: Record<ChecksumMatch['confidence'], string> = {
+  high: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40',
+  medium: 'bg-amber-500/15 text-amber-300 border border-amber-500/40',
+  low: 'bg-slate-800 text-slate-400 border border-slate-700',
+};
+
+const matchKey = (m: ChecksumMatch) => `${m.algoId}:${m.endian}:${m.sliceStart}:${m.outOffset}`;
+
+export function ChecksumPanel({ frames, activeMatch, onSelectMatch }: ChecksumPanelProps) {
+  const workerRef = useRef<Worker | null>(null);
+  const requestIdRef = useRef(0);
+  const onSelectRef = useRef(onSelectMatch);
+  onSelectRef.current = onSelectMatch;
+
+  const [scanning, setScanning] = useState(false);
+  const [matches, setMatches] = useState<ChecksumMatch[]>([]);
+  const [durationMs, setDurationMs] = useState<number | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const worker = new Worker(new URL('../engine/crc.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    workerRef.current = worker;
+
+    worker.onmessage = (event: MessageEvent<CrcWorkerResponse>) => {
+      if (event.data.requestId !== requestIdRef.current) return;
+      setMatches(event.data.matches);
+      setDurationMs(event.data.durationMs);
+      setScanning(false);
+      onSelectRef.current(event.data.matches[0] ?? null);
+    };
+
+    return () => {
+      worker.terminate();
+      workerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const worker = workerRef.current;
+    if (!worker) return;
+
+    if (frames.length < 2) {
+      requestIdRef.current += 1;
+      setScanning(false);
+      setMatches([]);
+      setDurationMs(null);
+      onSelectRef.current(null);
+      return;
+    }
+
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
+    setScanning(true);
+
+    const payload: CrcWorkerRequest = { requestId, frames };
+    worker.postMessage(payload);
+  }, [frames]);
+
+  const handleCopy = async (match: ChecksumMatch) => {
+    const key = matchKey(match);
+    const rule = JSON.stringify(
+      {
+        algo: match.algoId,
+        endian: match.endian === 'NA' ? undefined : match.endian,
+        sliceStart: match.sliceStart,
+        sliceEnd: match.sliceEnd,
+        outOffset: match.outOffset,
+      },
+      null,
+      2,
+    );
+    try {
+      await navigator.clipboard.writeText(rule);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500);
+    } catch {
+      setCopiedKey(null);
+    }
+  };
+
+  return (
+    <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-100">
+            Checksum &amp; CRC Solver (Web Worker)
+          </h2>
+          <p className="text-xs text-slate-400">
+            Tests XOR, Sum, 1&apos;s/2&apos;s complement, and 14 Rocksoft CRC presets across all aligned frames.
+          </p>
+        </div>
+
+        <span className="text-xs font-mono px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-slate-300">
+          {scanning
+            ? 'Scanning…'
+            : durationMs !== null
+              ? `${matches.length} match${matches.length === 1 ? '' : 'es'} · ${durationMs.toFixed(2)} ms`
+              : 'Need ≥ 2 frames'}
+        </span>
+      </div>
+
+      {!scanning && frames.length >= 2 && matches.length === 0 && (
+        <p className="text-xs text-slate-400 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2">
+          No standard trailing checksum matched every frame. Try checking whether the checksum uses a
+          custom init/poly, covers a non-trailing offset, or differs on a noisy/partial frame.
+        </p>
+      )}
+
+      {matches.length > 0 && (
+        <div className="space-y-2">
+          {matches.map((match) => {
+            const key = matchKey(match);
+            const isSelected = activeMatch !== null && matchKey(activeMatch) === key;
+            const outLabel =
+              match.widthBytes === 1
+                ? `[${match.outOffset}]`
+                : `[${match.outOffset}..${match.outOffset + match.widthBytes - 1}]`;
+
+            return (
+              <div
+                key={key}
+                className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border px-3 py-2.5 transition ${
+                  isSelected
+                    ? 'bg-violet-500/10 border-violet-400/60'
+                    : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-mono font-semibold text-slate-100">
+                    {match.name}
+                    {match.endian !== 'NA' ? ` (${match.endian})` : ''}
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-full ${CONFIDENCE_STYLES[match.confidence]}`}>
+                    {match.confidence} · {match.distinctValues}/{match.frameCount} distinct
+                  </span>
+                  <span className="font-mono text-slate-400">
+                    input [{match.sliceStart}..{match.sliceEnd - 1}] → output {outLabel}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => onSelectMatch(isSelected ? null : match)}
+                    className={`px-2.5 py-1 rounded-md text-xs border cursor-pointer transition ${
+                      isSelected
+                        ? 'bg-violet-300 text-slate-950 border-violet-300 font-medium'
+                        : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                    }`}
+                  >
+                    {isSelected ? 'Highlighted' : 'Highlight'}
+                  </button>
+                  <button
+                    onClick={() => handleCopy(match)}
+                    className="px-2.5 py-1 rounded-md text-xs bg-slate-900 text-slate-300 border border-slate-700 hover:border-slate-500 cursor-pointer"
+                  >
+                    {copiedKey === key ? 'Copied' : 'Copy JSON'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
