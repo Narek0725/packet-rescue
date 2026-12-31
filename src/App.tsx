@@ -14,8 +14,11 @@ import {
   serializeSession,
 } from './engine/session';
 import { ChecksumPanel } from './components/ChecksumPanel';
+import { Faq } from './components/Faq';
 import { FindingsPanel } from './components/FindingsPanel';
 import { GuideBanner } from './components/GuideBanner';
+import { Hero } from './components/Hero';
+import { HowItWorks } from './components/HowItWorks';
 import { LiveCapturePanel, type LiveCaptureState } from './components/LiveCapturePanel';
 import { RemoteBuilder } from './components/RemoteBuilder';
 import { Toast } from './components/Toast';
@@ -25,22 +28,22 @@ import { formatHexBytes } from './engine/hex';
 
 const ROLE_STYLES: Record<ByteRole, { label: string; cell: string; badge: string }> = {
   static: {
-    label: 'Static',
+    label: 'Same both times',
     cell: 'text-slate-500 border-slate-800/70 bg-slate-900/30',
     badge: 'bg-slate-800 text-slate-400',
   },
   changed: {
-    label: 'Changed (Payload?)',
+    label: 'Changed · likely the value',
     cell: 'text-amber-200 border-amber-500/50 bg-amber-500/15 font-semibold',
     badge: 'bg-amber-500/20 text-amber-300 border border-amber-500/40',
   },
   counter: {
-    label: 'Counter (+step)',
+    label: 'Counter · goes up each message',
     cell: 'text-cyan-200 border-cyan-500/50 border-dashed bg-cyan-500/10',
     badge: 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40',
   },
   tail: {
-    label: 'Tail (Checksum?)',
+    label: 'Tail · usually the checksum',
     cell: 'text-violet-200 border-violet-500/50 bg-violet-500/15 font-semibold',
     badge: 'bg-violet-500/20 text-violet-300 border border-violet-500/40',
   },
@@ -94,12 +97,12 @@ function PacketTicker({ frames }: { frames: string[] }) {
   if (frames.length === 0) return null;
   const loop = [...frames, ...frames];
   return (
-    <div className="packet-ticker mt-3 hidden sm:block" aria-hidden="true">
+    <div className="packet-ticker hidden sm:block" aria-hidden="true">
       <div className="packet-ticker-track">
         {loop.map((frame, index) => (
           <span
             key={`${frame}-${index}`}
-            className="font-mono text-[11px] text-slate-500 px-2 py-1 rounded-md border border-slate-800 bg-slate-950/70"
+            className="font-mono text-[11px] text-slate-500 px-2 py-1 rounded-full border border-slate-200 bg-white/80"
           >
             {frame}
           </span>
@@ -129,6 +132,7 @@ export default function App() {
   const [liveConfig, setLiveConfig] = useState<LiveCaptureState | undefined>(undefined);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [storyStep, setStoryStep] = useState<1 | 2 | 3>(1);
   const [hoveredOffset, setHoveredOffset] = useState<number | null>(null);
   const sessionFileRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -328,7 +332,10 @@ export default function App() {
     const prev = prevSelectedOffsetRef.current;
     prevSelectedOffsetRef.current = selectedOffset;
     if (prev === null && selectedOffset !== null && inspectorRef.current) {
-      inspectorRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const rect = inspectorRef.current.getBoundingClientRect();
+      if (rect.top > window.innerHeight - 96) {
+        inspectorRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     }
   }, [selectedOffset]);
 
@@ -431,9 +438,37 @@ export default function App() {
   const tickerFrames = packets.slice(0, 10).map((pkt) => formatHexBytes(pkt.bytes));
   const firstInterestingOffset =
     report?.columns.find((col) => col.role !== 'static')?.index ?? 0;
+  const activeStoryStep: 1 | 2 | 3 =
+    storyStep === 3 ? 3 : selectedOffset !== null ? 2 : storyStep;
+
+  const scrollToId = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const startDemo = () => {
+    setSourceMode('sample');
+    setStoryStep(2);
+    setSelectedOffset(firstInterestingOffset);
+    window.setTimeout(() => scrollToId('diff'), 40);
+  };
+
+  const handleStoryStep = (step: 1 | 2 | 3) => {
+    setStoryStep(step);
+    if (step === 1) {
+      setSourceMode('sample');
+      scrollToId('workbench');
+      return;
+    }
+    if (step === 2) {
+      setSelectedOffset(firstInterestingOffset);
+      scrollToId('diff');
+      return;
+    }
+    scrollToId('remote');
+  };
 
   return (
-    <div className="workbench-shell min-h-screen text-slate-100">
+    <div className="site-shell min-h-screen text-slate-900">
       <a className="skip-link" href="#workbench">
         Skip to workbench
       </a>
@@ -441,36 +476,36 @@ export default function App() {
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3">
           <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Packet Rescue Workbench</h1>
-              <p className="hidden sm:block text-sm text-slate-400 mt-1">
-                Local-first packet diffing. Zero servers, zero API keys.
+              <p className="text-lg sm:text-xl font-semibold tracking-tight text-slate-950">Packet Rescue</p>
+              <p className="hidden sm:block text-sm text-slate-500 mt-0.5">
+                Decode gadget packets. Zero servers, zero API keys.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleSaveSession}
-                className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 cursor-pointer"
+                className="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:border-teal-600 cursor-pointer"
               >
                 Save session
               </button>
               <button
                 type="button"
                 onClick={() => sessionFileRef.current?.click()}
-                className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 cursor-pointer"
+                className="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:border-teal-600 cursor-pointer"
               >
                 Load session
               </button>
               <button
                 type="button"
                 onClick={handleCopyShareLink}
-                className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500 cursor-pointer"
+                className="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:border-teal-600 cursor-pointer"
               >
                 {copiedShare ? 'Link copied' : 'Copy demo link'}
               </button>
               <a
                 href="https://github.com/Narek0725/packet-rescue"
-                className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 hover:border-slate-500"
+                className="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:border-teal-600"
               >
                 GitHub
               </a>
@@ -481,23 +516,24 @@ export default function App() {
                 onChange={handleLoadSession}
                 className="hidden"
               />
-              <span className="hidden sm:inline text-xs font-mono px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
-                v1.0 · Zero-Server Workbench
+              <span className="hidden sm:inline text-xs font-medium px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+                Local-first
               </span>
             </div>
           </header>
-          <PacketTicker frames={tickerFrames} />
-          <nav className="mt-3 flex flex-wrap gap-2" aria-label="Workbench sections">
+          <nav className="mt-3 flex flex-wrap gap-2" aria-label="Page sections">
             {[
-              ['#diff', 'Diff'],
+              ['#how', 'How it works'],
+              ['#diff', 'Bytes'],
               ['#checksum', 'Checksum'],
               ['#findings', 'Findings'],
               ['#remote', 'Remote'],
+              ['#faq', 'FAQ'],
             ].map(([href, label]) => (
               <a
                 key={href}
                 href={href}
-                className="nav-chip px-2.5 py-1 rounded-full text-[11px] border border-slate-800 bg-slate-950/70 text-slate-300 hover:border-emerald-400/50 hover:text-emerald-200"
+                className="nav-chip px-2.5 py-1 rounded-full text-[11px] border border-slate-200 bg-white/80 text-slate-600 hover:border-teal-600 hover:text-teal-800"
               >
                 {label}
               </a>
@@ -506,7 +542,18 @@ export default function App() {
         </div>
       </div>
 
-      <div id="workbench" className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      <Hero onStartDemo={startDemo} />
+      <HowItWorks activeStep={activeStoryStep} onSelectStep={handleStoryStep} />
+
+      <div id="workbench" className="max-w-6xl mx-auto px-4 sm:px-6 pb-8">
+        <div className="workbench-stage rounded-[2rem] p-4 sm:p-6 space-y-6">
+        <div className="space-y-1">
+          <h2 className="text-xl font-semibold text-white">Live workbench</h2>
+          <p className="text-sm text-slate-300">
+            Pick a sample, read the colors, then click a byte. The technical offsets stay visible the whole time.
+          </p>
+        </div>
+        <PacketTicker frames={tickerFrames} />
 
         {sessionError && (
           <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/40 rounded-lg px-3 py-2">
@@ -703,7 +750,8 @@ export default function App() {
                   : 'Paste frames above and click Analyze Frames to diff bytes.'}
             </p>
             <p className="text-xs text-slate-400">
-              Click any byte offset below, then switch span to 1, 2, or 4 bytes to inspect endianness and scaling.
+              Click any byte below. Gray stayed the same, amber changed, cyan counts up, violet is usually the checksum.
+              Then switch span to 1, 2, or 4 bytes if you want endianness and scaling.
             </p>
             {report && selectedOffset === null && (
               <button
@@ -1101,17 +1149,23 @@ export default function App() {
           liveConfig={sourceMode === 'live' ? liveConfig : undefined}
         />
 
-        <footer className="border-t border-slate-800 pt-4 pb-2 text-xs text-slate-500 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        </div>
+      </div>
+
+      <Faq />
+
+      <footer className="border-t border-slate-200/80 py-8 text-sm text-slate-500">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <p>Local-first · no servers · no analytics · MIT license</p>
           <p>
-            <a className="text-slate-300 hover:text-white" href="https://github.com/Narek0725/packet-rescue">
+            <a className="text-slate-700 hover:text-teal-800" href="https://github.com/Narek0725/packet-rescue">
               Source on GitHub
             </a>
             {' · '}
             Keyboard: ← → bytes, 1/2/4 span, Esc clear
           </p>
-        </footer>
-      </div>
+        </div>
+      </footer>
       <Toast message={toast} />
     </div>
   );

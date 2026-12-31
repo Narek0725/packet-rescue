@@ -1,6 +1,6 @@
 # Packet Rescue Workbench
 
-**Reverse-engineer Serial and BLE gadgets in the browser.** Diff Action A vs Action B packets, recover the checksum or CRC, and export a standalone offline remote — with no backend, API keys, or cloud services.
+**Decode gadget packets in the browser.** Beginners can follow a 3-step demo. Enthusiasts still get byte diffs, checksum/CRC search, and an offline remote export — with no backend, API keys, or cloud services.
 
 **Live demo:** [https://narek0725.github.io/packet-rescue/](https://narek0725.github.io/packet-rescue/)  
 Share a sample directly: [LED Strip](https://narek0725.github.io/packet-rescue/?sample=led-strip) · [E-Scooter](https://narek0725.github.io/packet-rescue/?sample=scooter-telemetry) · [Modbus RTU](https://narek0725.github.io/packet-rescue/?sample=modbus-rtu) · [BLE Thermometer](https://narek0725.github.io/packet-rescue/?sample=ble-thermometer)
@@ -24,6 +24,7 @@ No hardware is required for this path. Keyboard: `←` `→` to move bytes, `1` 
 - Action A vs Action B byte diff with static / changed / counter / tail roles
 - Protocol findings card with copyable lab notes
 - Fluid workbench motion, sticky section nav, and reduced-motion support
+- Plain-language hero, 3-step walkthrough, and FAQ for beginners, with offsets and CRC details kept for enthusiasts
 - Multi-byte inspector with endianness, signed values, ASCII, and linear scaling
 - Checksum and CRC solver (XOR, sums, complements, and 14 CRC presets) in a Web Worker
 - Four built-in captures: LED XOR, scooter telemetry, Modbus RTU, BLE thermometer

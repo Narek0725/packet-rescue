@@ -242,10 +242,11 @@ export function RemoteBuilder({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">
-            Remote Builder &amp; Standalone Offline Exporter
+            Remote builder
           </h2>
           <p className="text-xs text-slate-400">
-            Export a single zero-dependency <code className="font-mono">.html</code> remote. Each control keeps its own checksum rule, matching the live preview.
+            Turn the bytes you found into buttons and sliders. Download one offline HTML remote.
+            Each control keeps its own checksum rule, matching the live preview.
           </p>
         </div>
 
