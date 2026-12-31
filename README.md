@@ -14,8 +14,8 @@ Cheap hardware often speaks an undocumented binary protocol. Packet Rescue is bu
 ## 60-second demo
 
 1. Open the [live demo](https://narek0725.github.io/packet-rescue/?sample=led-strip) or run `npm run dev`.
-2. The **LED Strip (XOR)** sample is already loaded. Amber bytes changed; the violet byte is the checksum.
-3. Click byte `[2]`, then use **Copy lab notes** or **Prefill from current sample/capture** and **Download remote.html**.
+2. In the live workbench, keep the **LED lights** sample, then press **Play the decode** to watch lights-off and lights-on bytes appear.
+3. Click the amber brightness byte `[2]`. The coach explains what changed. Then use **Copy lab notes** or **Prefill from current sample/capture** and **Download remote.html**.
 
 No hardware is required for this path. Keyboard: `←` `→` to move bytes, `1` `2` `4` to change span, `Esc` to clear.
 
@@ -23,7 +23,8 @@ No hardware is required for this path. Keyboard: `←` `→` to move bytes, `1` 
 
 - Action A vs Action B byte diff with static / changed / counter / tail roles
 - Protocol findings card with copyable lab notes
-- Fluid workbench motion, sticky section nav, and reduced-motion support
+- Guided live workbench: sample cards, a two-action decode stage, and a plain-language byte coach
+- Fluid workbench motion, a playable decode animation, sticky section nav, and reduced-motion support
 - Plain-language hero, 3-step walkthrough, and FAQ for beginners, with offsets and CRC details kept for enthusiasts
 - Multi-byte inspector with endianness, signed values, ASCII, and linear scaling
 - Checksum and CRC solver (XOR, sums, complements, and 14 CRC presets) in a Web Worker

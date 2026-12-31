@@ -13,15 +13,18 @@ import {
   parseSavedSession,
   serializeSession,
 } from './engine/session';
+import { ByteCoach } from './components/ByteCoach';
 import { ChecksumPanel } from './components/ChecksumPanel';
+import { DecodeStage } from './components/DecodeStage';
 import { Faq } from './components/Faq';
 import { FindingsPanel } from './components/FindingsPanel';
-import { GuideBanner } from './components/GuideBanner';
 import { Hero } from './components/Hero';
 import { HowItWorks } from './components/HowItWorks';
 import { LiveCapturePanel, type LiveCaptureState } from './components/LiveCapturePanel';
 import { RemoteBuilder } from './components/RemoteBuilder';
+import { SampleCards } from './components/SampleCards';
 import { Toast } from './components/Toast';
+import { WorkbenchRail } from './components/WorkbenchRail';
 import type { ChecksumMatch } from './engine/checksums';
 import { buildProtocolFindings, formatLabNotes } from './engine/findings';
 import { formatHexBytes } from './engine/hex';
@@ -112,18 +115,9 @@ function PacketTicker({ frames }: { frames: string[] }) {
   );
 }
 
-const GUIDE_STORAGE_KEY = 'packet-rescue-guide';
-
 export default function App() {
   const [sourceMode, setSourceMode] = useState<'sample' | 'custom' | 'live'>('sample');
   const [sampleId, setSampleId] = useState(readSampleIdFromUrl);
-  const [guideOpen, setGuideOpen] = useState(() => {
-    try {
-      return localStorage.getItem(GUIDE_STORAGE_KEY) !== 'dismissed';
-    } catch {
-      return true;
-    }
-  });
   const [copiedNotes, setCopiedNotes] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
   const [capturedPackets, setCapturedPackets] = useState<Packet[]>([]);
@@ -148,9 +142,6 @@ export default function App() {
   const [rawB, setRawB] = useState('AA 03 80 00 55 7C\nAA 03 FF 00 55 03');
   const [importErrorsA, setImportErrorsA] = useState<string[]>([]);
   const [importErrorsB, setImportErrorsB] = useState<string[]>([]);
-
-  const inspectorRef = useRef<HTMLElement | null>(null);
-  const prevSelectedOffsetRef = useRef<number | null>(null);
 
   const activeSample = useMemo(
     () => SAMPLES.find((s) => s.id === sampleId) ?? SAMPLES[0],
@@ -329,17 +320,6 @@ export default function App() {
   }, [report, selectedOffset, effectiveSpan]);
 
   useEffect(() => {
-    const prev = prevSelectedOffsetRef.current;
-    prevSelectedOffsetRef.current = selectedOffset;
-    if (prev === null && selectedOffset !== null && inspectorRef.current) {
-      const rect = inspectorRef.current.getBoundingClientRect();
-      if (rect.top > window.innerHeight - 96) {
-        inspectorRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
-    }
-  }, [selectedOffset]);
-
-  useEffect(() => {
     if (sourceMode === 'sample') writeSampleIdToUrl(sampleId);
   }, [sourceMode, sampleId]);
 
@@ -376,15 +356,6 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [report, selectedOffset]);
-
-  const dismissGuide = () => {
-    setGuideOpen(false);
-    try {
-      localStorage.setItem(GUIDE_STORAGE_KEY, 'dismissed');
-    } catch {
-      // Ignore private-mode storage failures.
-    }
-  };
 
   const handleCopyNotes = async () => {
     if (!findings || !report) return;
@@ -437,9 +408,16 @@ export default function App() {
 
   const tickerFrames = packets.slice(0, 10).map((pkt) => formatHexBytes(pkt.bytes));
   const firstInterestingOffset =
-    report?.columns.find((col) => col.role !== 'static')?.index ?? 0;
+    report?.columns.find((col) => col.role === 'changed')?.index ??
+    report?.columns.find((col) => col.role !== 'static')?.index ??
+    0;
   const activeStoryStep: 1 | 2 | 3 =
     storyStep === 3 ? 3 : selectedOffset !== null ? 2 : storyStep;
+  const railStep: 1 | 2 | 3 | 4 | 5 =
+    storyStep === 3 ? 5 : selectedOffset !== null ? (report?.columns[selectedOffset]?.role === 'tail' ? 4 : 3) : 2;
+  const selectedColumn = selectedOffset !== null ? report?.columns[selectedOffset] : undefined;
+  const decodeBytesA = report?.packetsA[0] ? Array.from(report.packetsA[0].bytes) : [];
+  const decodeBytesB = report?.packetsB[0] ? Array.from(report.packetsB[0].bytes) : [];
 
   const scrollToId = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -447,9 +425,10 @@ export default function App() {
 
   const startDemo = () => {
     setSourceMode('sample');
+    setSampleId('led-strip');
     setStoryStep(2);
-    setSelectedOffset(firstInterestingOffset);
-    window.setTimeout(() => scrollToId('diff'), 40);
+    setSelectedOffset(2);
+    window.setTimeout(() => scrollToId('decode'), 40);
   };
 
   const handleStoryStep = (step: 1 | 2 | 3) => {
@@ -550,10 +529,10 @@ export default function App() {
         <div className="space-y-1">
           <h2 className="text-xl font-semibold text-white">Live workbench</h2>
           <p className="text-sm text-slate-300">
-            Pick a sample, read the colors, then click a byte. The technical offsets stay visible the whole time.
+            Follow the five steps. Each step says what to do in plain language, and the hex stays on screen for the technical view.
           </p>
         </div>
-        <PacketTicker frames={tickerFrames} />
+        <WorkbenchRail active={railStep} onJump={scrollToId} />
 
         {sessionError && (
           <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/40 rounded-lg px-3 py-2">
@@ -561,65 +540,28 @@ export default function App() {
           </p>
         )}
 
-        {guideOpen && sourceMode === 'sample' && (
-          <GuideBanner
-            sampleName={activeSample.name}
-            selectedOffset={selectedOffset}
-            onDismiss={dismissGuide}
-          />
-        )}
-
-        {/* Source Switcher */}
-        <section className="panel panel-delay-1 flex flex-wrap gap-2">
-          {SAMPLES.map((sample) => {
-            const active = sourceMode === 'sample' && sample.id === activeSample.id;
-            return (
-              <button
-                key={sample.id}
-                onClick={() => {
-                  setSourceMode('sample');
-                  setSampleId(sample.id);
-                  setSelectedOffset(null);
-                }}
-                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition cursor-pointer border ${
-                  active
-                    ? 'bg-slate-100 text-slate-950 border-slate-100'
-                    : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-600'
-                }`}
-              >
-                {sample.name}
-              </button>
-            );
-          })}
-          <button
-            onClick={() => {
-              setSourceMode('custom');
-              setCapturedPackets([]);
-              setSelectedOffset(null);
-            }}
-            className={`px-3.5 py-2 rounded-lg text-sm font-medium transition cursor-pointer border ${
-              sourceMode === 'custom'
-                ? 'bg-emerald-300 text-slate-950 border-emerald-300'
-                : 'bg-slate-900 text-emerald-300 border-emerald-500/40 hover:border-emerald-400'
-            }`}
-          >
-            Paste / Import (.hex / .csv)
-          </button>
-          <button
-            onClick={() => {
-              setSourceMode('live');
-              setCapturedPackets([]);
-              setSelectedOffset(null);
-            }}
-            className={`px-3.5 py-2 rounded-lg text-sm font-medium transition cursor-pointer border ${
-              sourceMode === 'live'
-                ? 'bg-sky-300 text-slate-950 border-sky-300'
-                : 'bg-slate-900 text-sky-300 border-sky-500/40 hover:border-sky-400'
-            }`}
-          >
-            Live Device (Serial / BLE)
-          </button>
-        </section>
+        <SampleCards
+          activeId={activeSample.id}
+          sampleMode={sourceMode === 'sample'}
+          customActive={sourceMode === 'custom'}
+          liveActive={sourceMode === 'live'}
+          onSample={(id) => {
+            setSourceMode('sample');
+            setSampleId(id);
+            setSelectedOffset(null);
+            setStoryStep(1);
+          }}
+          onCustom={() => {
+            setSourceMode('custom');
+            setCapturedPackets([]);
+            setSelectedOffset(null);
+          }}
+          onLive={() => {
+            setSourceMode('live');
+            setCapturedPackets([]);
+            setSelectedOffset(null);
+          }}
+        />
 
         {/* Live Hardware Capture Panel */}
         {sourceMode === 'live' && (
@@ -739,8 +681,37 @@ export default function App() {
           </section>
         )}
 
+        {report && decodeBytesA.length > 0 && decodeBytesB.length > 0 && (
+          <DecodeStage
+            actionA={labelA}
+            actionB={labelB}
+            bytesA={decodeBytesA}
+            bytesB={decodeBytesB}
+            columns={report.columns}
+            selectedOffset={selectedOffset}
+            onSelect={(offset) => setSelectedOffset(offset)}
+            onPlayDone={() => setSelectedOffset(firstInterestingOffset)}
+          />
+        )}
+
+        <ByteCoach
+          actionA={labelA}
+          actionB={labelB}
+          selectedOffset={selectedOffset}
+          role={selectedColumn?.role ?? null}
+          valueA={selectedColumn?.valuesA[0] ?? null}
+          valueB={selectedColumn?.valuesB[0] ?? null}
+          checksumName={activeChecksum?.name ?? null}
+          onInspect={() => setSelectedOffset(firstInterestingOffset)}
+        />
+
         {/* Description + Legend */}
-        <section className="panel panel-delay-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <section className="panel panel-delay-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
+          <div className="space-y-1">
+            <p className="coach-kicker">Step 3 · Read the colored bytes</p>
+            <h3 className="text-lg font-semibold text-white">Every row is one message. Every column is one byte.</h3>
+          </div>
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1">
             <p className="text-sm text-slate-200">
               {sourceMode === 'sample'
@@ -773,6 +744,7 @@ export default function App() {
               </span>
             ))}
           </div>
+          </div>
         </section>
 
         {/* Alignment Warnings */}
@@ -793,6 +765,11 @@ export default function App() {
             Add frames to both Action A and Action B to highlight cross-action differences.
           </p>
         )}
+
+        <div className="space-y-2">
+          <p className="text-xs text-slate-400">Messages in this capture</p>
+          <PacketTicker frames={tickerFrames} />
+        </div>
 
         {/* Byte Diff Matrix */}
         {report ? (
@@ -965,7 +942,6 @@ export default function App() {
         {report && selectedCol && selectedOffset !== null ? (
           <section
             id="inspector"
-            ref={inspectorRef}
             className="panel rounded-xl border border-slate-700 bg-slate-900 p-5 space-y-5"
           >
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
