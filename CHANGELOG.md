@@ -5,6 +5,7 @@ All notable changes to Packet Rescue Workbench are documented here.
 ## Unreleased
 
 ### Docs & repository polish
+- Added an optimized 30-second demo GIF (`docs/demo.gif`) showing the diff → checksum → export flow.
 - Fixed placeholder sample links and broken screenshot reference in `README.md`.
 - Added a positioning comparison, supported-input/checksum reference, and browser support matrix.
 - Removed duplicate license section and outdated known-bug notes that were already fixed in code.

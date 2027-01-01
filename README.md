@@ -8,6 +8,10 @@
 
 ![Packet Rescue Workbench showing a live byte diff and matched XOR-8 checksum](docs/screenshot.png)
 
+**30-second walkthrough:** load a sample → inspect the byte diff and checksum match → export an offline `.html` remote
+
+![Packet Rescue walkthrough showing the decode, checksum match, and offline remote export](docs/demo.gif)
+
 ---
 
 ## Why this exists
@@ -102,7 +106,6 @@ VITE_BASE=/packet-rescue/ npm run build
 ## Roadmap
 
 - [ ] Publish one verified real-hardware capture log and matching exported `.html` remote
-- [ ] Add a short GIF/video walkthrough of the diff → checksum → export flow
 - [ ] Expand the sample library with community-contributed real-device captures
 - [ ] Improve counter/payload heuristics for multi-value and little/big-endian fields
 - [ ] Document a repeatable hardware validation checklist
