@@ -1,91 +1,85 @@
 # Packet Rescue Workbench
 
-**Decode gadget packets in the browser.** Beginners can follow a 3-step demo. Enthusiasts still get byte diffs, checksum/CRC search, and an offline remote export — with no backend, API keys, or cloud services.
+**Decode undocumented gadget packets right in the browser.** Compare two captures, isolate payload vs. checksum/CRC bytes, and export a standalone offline `.html` remote — with no backend, accounts, API keys, or cloud services.
 
-**Live demo:** [https://narek0725.github.io/packet-rescue/](https://narek0725.github.io/packet-rescue/)  
-Share a sample directly: [LED Strip](https://narek0725.github.io/packet-rescue/?sample=led-strip) · [E-Scooter](https://narek0725.github.io/packet-rescue/?sample=scooter-telemetry) · [Modbus RTU](https://narek0725.github.io/packet-rescue/?sample=modbus-rtu) · [BLE Thermometer](https://narek0725.github.io/packet-rescue/?sample=ble-thermometer)
+**Live demo:** https://narek0725.github.io/packet-rescue/  
+**Quick sample:** [LED Strip (XOR-8)](https://narek0725.github.io/packet-rescue/?sample=led-strip#how) · [E-Scooter](<E_SCOOTER_LINK>) · [Modbus RTU](<MODBUS_LINK>) · [BLE Thermometer](<THERMOMETER_LINK>)
 
-![Packet Rescue first screen showing the changed LED brightness byte and checksum](docs/screenshot.png)
+![Packet Rescue Workbench showing a live byte diff and matched XOR-8 checksum](<YOUR_CURRENT_IMAGE_PATH>)
+
+---
 
 ## Why this exists
 
-Cheap hardware often speaks an undocumented binary protocol. Packet Rescue is built for the moment you have two captures — lights off vs lights on, scooter stopped vs moving — and need to see which bytes are payload, which are counters, and which are checksums. Everything runs locally, so classroom, lab, and field captures never leave the machine.
+Cheap hardware often speaks an undocumented binary protocol. Packet Rescue is built for the moment you have two captures — lights off vs. lights on, scooter stopped vs. moving — and need to see which bytes are payload, which are counters, and which are checksums. Everything runs locally in your browser, so classroom, lab, and field captures never leave your machine.
 
-## 60-second demo
+## Worked example: LED Strip (`XOR-8`)
 
-1. Open the [live demo](https://narek0725.github.io/packet-rescue/?sample=led-strip) or run `npm run dev`. The LED capture is already decoded: Action A, Action B, the changed brightness byte `[2]`, and the checksum.
-2. Press **Decode the recorded gadget log** to run the same compare on a timestamped USB-serial dump of that protocol. **Capture my gadget** opens live Serial or Bluetooth when you have a device.
-3. The remote builder prefills from the capture on screen; then use **Copy lab notes** or **Download remote.html**.
+Two 6-byte frames from the built-in **LED lights** sample:
 
-No hardware is required for this path. Keyboard: `←` `→` to move bytes, `1` `2` `4` to change span, `Esc` to clear.
+| Capture | `[0]` | `[1]` | `[2]` | `[3]` | `[4]` | `[5]` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **A · Light Off (0%)** | `AA` | `03` | **`00`** | `00` | `55` | **`FC`** |
+| **B · Bright (50% / 100%)** | `AA` | `03` | **`80`** | `00` | `55` | **`7C`** |
 
-## Features
+- **Changed payload byte:** `[2]` flips from `00` → `80`
+- **Checksum match:** `XOR-8` across bytes `[0..4]` sits at byte `[5]` (`AA ^ 03 ^ 00 ^ 00 ^ 55 = FC`; changing `00` to `80` yields `7C`)
 
-- Action A vs Action B byte diff with static / changed / counter / tail roles
-- Protocol findings card with copyable lab notes
-- Guided live workbench: sample cards, a two-action decode stage, and a plain-language byte coach
-- First-screen packet theater: messages assemble, a scan compares them, the changed byte lifts, and the checksum locks
-- Playable byte animation, sticky section nav, and reduced-motion support
-- Editorial first screen, 3-step walkthrough, and FAQ for beginners, with offsets and CRC details kept for enthusiasts
-- Multi-byte inspector with endianness, signed values, ASCII, and linear scaling
-- Checksum and CRC solver (XOR, sums, complements, and 14 CRC presets) in a Web Worker
-- Four built-in captures: LED XOR, scooter telemetry, Modbus RTU, BLE thermometer
-- Shareable sample URLs (`?sample=led-strip`)
-- Paste or import `.hex` / `.csv` / `.txt` / `.log` frames with per-line error reporting
-- Live capture over Web Serial or Web Bluetooth, with a bounded packet buffer
-- Save and load a captured session as a local JSON file
-- Remote builder with per-control checksums, hex validation, and a live TX preview
-- Export a single offline `remote.html` that talks to hardware over Web Serial or Web Bluetooth
+## Try it in 30 seconds (no hardware needed)
 
-## Zero-Server Guarantee
-- No backend servers, no cloud APIs, no API keys, no analytics, and no external CDN scripts or fonts.
-- All parsing, diffing, CRC solving, live device capture, and HTML remote generation run 100% locally in your browser.
-- Pure MIT-friendly TypeScript only (no GPLv3 / CRC RevEng WASM bundled).
+1. Open the [live demo](https://narek0725.github.io/packet-rescue/) in a Chromium browser (or any modern browser for offline sample replay).
+2. Pick a built-in capture tab:
+   - **LED lights** (`LED Strip` — `XOR-8`)
+   - **Scooter speed** (`E-Scooter` — counter + sum)
+   - **Industrial write** (`Modbus RTU` — `CRC-16`)
+   - **Thermometer** (`BLE Thermometer`)
+   - Or paste your own frames under **Paste hex**.
+3. Inspect the byte diff and matched checksum/CRC, or jump to **Remote** to build and export a standalone offline `.html` controller.
+4. Use **Save**, **Load**, or **Copy link** to keep or share a capture state locally.
 
-## Supported Browsers
-| Mode | Supported Browsers |
-| --- | --- |
-| Sample Replay, Paste/Import, Diff, Inspector, CRC Solver, Remote Exporter | All modern desktop & mobile browsers |
-| **Web Serial** (live capture & exported serial remote) | Desktop **Chrome** / **Edge** (Chromium) |
-| **Web Bluetooth** (live capture & exported BLE remote) | **Chrome** / **Edge** (desktop & Android), **Bluefy** (iOS) |
+## How it works
 
-Safari and Firefox do not support Web Serial or Web Bluetooth; an inline guardrail banner guides users to compatible browsers or Sample Replay mode. WebUSB is currently a typed stub only (deferred to v1.1 due to Windows WinUSB/Zadig driver requirements).
+- **Zero-server client app:** Built with TypeScript, React, Vite, and Tailwind CSS; deployed statically on GitHub Pages.
+- **Background checksum/CRC search:** Runs off the main UI thread so frame inspection stays responsive.
+- **Standalone HTML export (`src/exporter/buildRemoteHtml.ts`):** Generates a self-contained `.html` controller file that opens offline with no external dependencies.
+- **Optional live hardware transport:** Uses Web Serial / Web Bluetooth directly from the browser via the **Live gadget** tab on supported browsers.
 
-## Local Development
+## Status & known limitations
+
+- **Browser support:** Live Web Serial and Web Bluetooth require a desktop Chromium browser (Chrome or Edge). Firefox and Safari users can still use all built-in samples, **Paste hex**, and file-based workflows.
+- **Hardware validation:** Built-in samples are synthetic reference captures. Live capture/replay against a broad set of third-party physical devices still needs field testing.
+- **Open export bugs (tracked for next fix):**
+  - When multiple Remote Builder controls use *different* checksums, the exported `.html` file currently keeps only the first checksum (`src/exporter/buildRemoteHtml.ts`).
+  - The Remote Builder hex input silently strips invalid characters instead of showing an inline validation error and blocking export.
+
+## Local development
+
 ```bash
+git clone [https://github.com/Narek0725/packet-rescue.git](https://github.com/Narek0725/packet-rescue.git)
+cd packet-rescue
 npm install
 npm run dev
 ```
 
-## Verification & Build
+Run checks and production build:
+
 ```bash
-npm run typecheck
-npm run lint
 npm test
 npm run build
 ```
 
-`npm run typecheck` runs `tsc -b` so the app and Vite config are actually checked. The root `tsconfig.json` is a solution file (`"files": []` plus project references), so `npx tsc --noEmit` does not type-check the project.
+## Roadmap
 
-For a GitHub Pages production build:
+- [ ] Emit per-control checksum helpers in `src/exporter/buildRemoteHtml.ts` + regression tests
+- [ ] Add inline hex validation and block invalid remote exports
+- [ ] Publish one verified real-hardware capture log (e.g., STM32 Nucleo or ESP32) and matching exported `.html` remote
+- [ ] Replace the README screenshot with a tighter view showing the full diff grid, checksum result, and exported offline remote
+- [ ] Align UI tab labels (`Industrial write` → `Modbus RTU`, etc.) with the sample link names
 
-```bash
-VITE_BASE=/packet-rescue/ npm run build
-```
+## Contributing & License
 
-## Hosting on GitHub Pages
-A static GitHub Pages workflow is included at `.github/workflows/deploy.yml`. It type-checks, lints, and runs tests before building with `VITE_BASE=/<repo-name>/` so assets resolve on project subpaths. Pull requests run the same checks in `.github/workflows/ci.yml`.
-
-If a deploy fails with `Branch "main" is not allowed to deploy to github-pages`, allow `main` under **Settings → Environments → github-pages**, set **Settings → Pages → Source** to **GitHub Actions**, then re-run the workflow.
-
-The live demo is [https://narek0725.github.io/packet-rescue/](https://narek0725.github.io/packet-rescue/). After merging UI changes, wait for the Pages workflow on `main` to finish before expecting the public site to update.
-
-## Hardware Testing Note
-Live Web Serial and Web Bluetooth hardware testing requires a **Chromium-based browser** (or Bluefy on iOS for BLE) served over **HTTPS or `localhost`**. If a browser blocks hardware access when opening an exported `remote.html` via `file://`, serve it from `localhost` or host it on GitHub Pages.
-
-## Contributing
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
+See [Contributing](CONTRIBUTING.md) for contribution notes.  
+Released under the [MIT License](LICENSE).
 ## License
 MIT. See [LICENSE](LICENSE).
 
