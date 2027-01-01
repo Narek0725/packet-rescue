@@ -1,0 +1,52 @@
+name: Bug report
+description: Report incorrect diff, checksum, import, or remote export behavior
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please include raw frames when possible — Packet Rescue is local-first, so public samples should contain no sensitive data.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Byte diff / inspector
+        - Checksum / CRC detection
+        - Hex import / session save/load
+        - Remote builder / exported HTML
+        - Live Web Serial
+        - Live Web Bluetooth
+        - UI / layout
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Describe the expected behavior and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: frames
+    attributes:
+      label: Sample frames (A and B)
+      description: Paste 2-6 hex frames for Capture A and Capture B, if relevant.
+      render: text
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and OS
+      placeholder: "Chrome 131 on Windows 11"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit / deployed version
+      placeholder: "main @ 499a180 or live GitHub Pages"
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Device model, link (if any), console errors, screenshots.

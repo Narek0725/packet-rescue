@@ -1,11 +1,12 @@
 # Packet Rescue Workbench
 
-**Decode undocumented gadget packets right in the browser.** Compare two captures, isolate payload vs. checksum/CRC bytes, and export a standalone offline `.html` remote — with no backend, accounts, API keys, or cloud services.
+**Decode undocumented gadget packets right in the browser.** Compare two captures, isolate payload vs. counter vs. checksum bytes, and export a standalone offline `.html` remote — with no backend, accounts, API keys, or cloud services.
 
-**Live demo:** https://narek0725.github.io/packet-rescue/  
-**Quick sample:** [LED Strip (XOR-8)](https://narek0725.github.io/packet-rescue/?sample=led-strip#how) · [E-Scooter](<E_SCOOTER_LINK>) · [Modbus RTU](<MODBUS_LINK>) · [BLE Thermometer](<THERMOMETER_LINK>)
+**Live demo:** https://narek0725.github.io/packet-rescue/
 
-![Packet Rescue Workbench showing a live byte diff and matched XOR-8 checksum](<YOUR_CURRENT_IMAGE_PATH>)
+**Jump straight to a sample:** [LED Strip (XOR-8)](https://narek0725.github.io/packet-rescue/?sample=led-strip) · [E-Scooter (Counter + Sum)](https://narek0725.github.io/packet-rescue/?sample=scooter-telemetry) · [Modbus RTU (CRC-16)](https://narek0725.github.io/packet-rescue/?sample=modbus-rtu) · [BLE Thermometer (CRC-8)](https://narek0725.github.io/packet-rescue/?sample=ble-thermometer)
+
+![Packet Rescue Workbench showing a live byte diff and matched XOR-8 checksum](docs/screenshot.png)
 
 ---
 
@@ -15,47 +16,75 @@ Cheap hardware often speaks an undocumented binary protocol. Packet Rescue is bu
 
 ## Worked example: LED Strip (`XOR-8`)
 
-Two 6-byte frames from the built-in **LED lights** sample:
+Two 6-byte frames from the built-in **LED Strip** sample:
 
 | Capture | `[0]` | `[1]` | `[2]` | `[3]` | `[4]` | `[5]` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **A · Light Off (0%)** | `AA` | `03` | **`00`** | `00` | `55` | **`FC`** |
-| **B · Bright (50% / 100%)** | `AA` | `03` | **`80`** | `00` | `55` | **`7C`** |
+| **B · Bright (50%)** | `AA` | `03` | **`80`** | `00` | `55` | **`7C`** |
 
 - **Changed payload byte:** `[2]` flips from `00` → `80`
 - **Checksum match:** `XOR-8` across bytes `[0..4]` sits at byte `[5]` (`AA ^ 03 ^ 00 ^ 00 ^ 55 = FC`; changing `00` to `80` yields `7C`)
 
 ## Try it in 30 seconds (no hardware needed)
 
-1. Open the [live demo](https://narek0725.github.io/packet-rescue/) in a Chromium browser (or any modern browser for offline sample replay).
-2. Pick a built-in capture tab:
-   - **LED lights** (`LED Strip` — `XOR-8`)
-   - **Scooter speed** (`E-Scooter` — counter + sum)
-   - **Industrial write** (`Modbus RTU` — `CRC-16`)
-   - **Thermometer** (`BLE Thermometer`)
-   - Or paste your own frames under **Paste hex**.
-3. Inspect the byte diff and matched checksum/CRC, or jump to **Remote** to build and export a standalone offline `.html` controller.
+1. Open the [live demo](https://narek0725.github.io/packet-rescue/) in Chromium (or any modern browser for offline sample replay).
+2. Pick a built-in sample or paste your own frames:
+   - **LED Strip** (`XOR-8`) — 6-byte brightness command
+   - **E-Scooter** (counter + `Sum mod 256`) — 7-byte telemetry with uint16 LE speed
+   - **Modbus RTU** (`CRC-16/MODBUS`) — 8-byte register write
+   - **BLE Thermometer** (`CRC-8/SMBUS`) — 5-byte notify with uint16 BE temperature
+   - **Paste hex** — bring your own two captures
+3. Inspect the byte diff and matched checksum/CRC, then jump to **Remote** to prefill controls and export a standalone offline `.html` controller.
 4. Use **Save**, **Load**, or **Copy link** to keep or share a capture state locally.
+
+## When to use it (and when not to)
+
+| Tool | Best for | Packet Rescue's edge |
+| :--- | :--- | :--- |
+| **Wireshark** | Network protocols (TCP/IP, BLE HCI, USB captures) | No network stack required; works on raw Serial/BLE payload bytes and locally pasted hex |
+| **Saleae Logic / pulseview** | Capturing and decoding electrical signals | Takes the decoded byte frames and helps reverse-engineer the protocol structure and checksum |
+| **Python / binwalk scripts** | Automation, large corpora, custom parsers | Zero setup, visual byte diff, instant checksum search, and a shareable standalone HTML remote |
+| **Packet Rescue** | Two A/B captures from an undocumented device | Visual payload/counter/checksum isolation + offline `.html` remote export, all in the browser |
+
+Use Packet Rescue when you can produce two or more frames of the same command/telemetry shape and want to find the changing bytes and trailing integrity check quickly. For high-speed streaming or automated fuzzing, export the logic into your own script.
+
+## What it supports
+
+- **Inputs:** built-in reference samples, pasted hex frames (whitespace/comma/semicolon/colon/pipe separators, optional `0x` prefixes, up to 512 bytes per frame), and imported text logs with optional timestamps and `RX`/`TX` prefixes.
+- **Analysis:** column-by-column byte diff (static / changed / counter / tail), checksum/CRC detection with confidence levels, protocol findings, revision inspector, and local session save/load.
+- **Checksums:** `XOR-8`, `Sum mod 256`, `2's` and `1's` complement (8-bit and 16-bit), plus CRC-8 (`SMBUS`, `MAXIM-DOW`, `ROHC`, `ITU`), CRC-16 (`MODBUS`, `CCITT-FALSE`, `XMODEM`, `ARC`, `KERMIT`, `X25`, `USB`), and CRC-32 (`ISO-HDLC`, `MPEG-2`, `JAMCRC`).
+- **Hardware transport (optional):** Web Serial and Web Bluetooth directly from the browser, with live capture capped at 500 frames.
+- **Output:** self-contained `.html` remote (buttons, sliders, toggles) with per-control checksum rules, a TX/RX log, and no external dependencies or CDNs.
+
+## Browser support
+
+| Feature | Chrome / Edge (desktop Chromium) | Firefox / Safari |
+| :--- | :---: | :---: |
+| Built-in samples, paste hex, diff, checksum search, session save/load, remote export | Yes | Yes |
+| Live Web Serial | Yes | No |
+| Live Web Bluetooth | Yes | No |
+
+Exported `.html` remotes follow the same browser rules: Web Serial / Web Bluetooth need Chrome or Edge; offline frame preview works anywhere.
 
 ## How it works
 
-- **Zero-server client app:** Built with TypeScript, React, Vite, and Tailwind CSS; deployed statically on GitHub Pages.
-- **Background checksum/CRC search:** Runs off the main UI thread so frame inspection stays responsive.
+- **Zero-server client app:** Built with TypeScript, React, Vite, and Tailwind CSS; deployed statically on GitHub Pages. No backend, analytics, API keys, or external CDN scripts/fonts.
+- **Background checksum/CRC search:** Runs in a Web Worker (`src/engine/crc.worker.ts`) so frame inspection stays responsive.
 - **Standalone HTML export (`src/exporter/buildRemoteHtml.ts`):** Generates a self-contained `.html` controller file that opens offline with no external dependencies.
-- **Optional live hardware transport:** Uses Web Serial / Web Bluetooth directly from the browser via the **Live gadget** tab on supported browsers.
+- **Local session format (`src/engine/session.ts`):** Save/load a versioned JSON snapshot of your captures and settings; no upload.
 
 ## Status & known limitations
 
-- **Browser support:** Live Web Serial and Web Bluetooth require a desktop Chromium browser (Chrome or Edge). Firefox and Safari users can still use all built-in samples, **Paste hex**, and file-based workflows.
-- **Hardware validation:** Built-in samples are synthetic reference captures. Live capture/replay against a broad set of third-party physical devices still needs field testing.
-- **Open export bugs (tracked for next fix):**
-  - When multiple Remote Builder controls use *different* checksums, the exported `.html` file currently keeps only the first checksum (`src/exporter/buildRemoteHtml.ts`).
-  - The Remote Builder hex input silently strips invalid characters instead of showing an inline validation error and blocking export.
+- **Hardware validation:** Built-in samples are synthetic reference captures derived from common protocols (Modbus RTU, XOR/sum checksums, etc.). Live capture/replay against a broad set of physical devices still needs field testing. If you validate a real device, please share the capture log via a [hardware validation issue](.github/ISSUE_TEMPLATE/hardware-validation.yml).
+- **Checksum detection assumptions:** The search checks trailing 1/2/4-byte checksums with slice starts `0..4` and common CRC presets. Custom polynomials, checksums placed mid-frame, or authenticated protocols (e.g. AES-CCM) are out of scope for automatic detection. A high-confidence match is evidence, not proof.
+- **Alignment:** Frames of differing length are skipped during column diff and checksum search; the most frequent frame length wins.
+- **Live capture cap:** 500 frames to keep the browser responsive.
 
 ## Local development
 
 ```bash
-git clone [https://github.com/Narek0725/packet-rescue.git](https://github.com/Narek0725/packet-rescue.git)
+git clone https://github.com/Narek0725/packet-rescue.git
 cd packet-rescue
 npm install
 npm run dev
@@ -64,23 +93,21 @@ npm run dev
 Run checks and production build:
 
 ```bash
+npm run typecheck
+npm run lint
 npm test
-npm run build
+VITE_BASE=/packet-rescue/ npm run build
 ```
 
 ## Roadmap
 
-- [ ] Emit per-control checksum helpers in `src/exporter/buildRemoteHtml.ts` + regression tests
-- [ ] Add inline hex validation and block invalid remote exports
-- [ ] Publish one verified real-hardware capture log (e.g., STM32 Nucleo or ESP32) and matching exported `.html` remote
-- [ ] Replace the README screenshot with a tighter view showing the full diff grid, checksum result, and exported offline remote
-- [ ] Align UI tab labels (`Industrial write` → `Modbus RTU`, etc.) with the sample link names
+- [ ] Publish one verified real-hardware capture log and matching exported `.html` remote
+- [ ] Add a short GIF/video walkthrough of the diff → checksum → export flow
+- [ ] Expand the sample library with community-contributed real-device captures
+- [ ] Improve counter/payload heuristics for multi-value and little/big-endian fields
+- [ ] Document a repeatable hardware validation checklist
 
 ## Contributing & License
 
-See [Contributing](CONTRIBUTING.md) for contribution notes.  
-Released under the [MIT License](LICENSE).
-## License
-MIT. See [LICENSE](LICENSE).
-
-Inter and JetBrains Mono are bundled under the SIL Open Font License.
+See [Contributing](CONTRIBUTING.md) for contribution notes and [issue templates](.github/ISSUE_TEMPLATE/) for bug reports and hardware validation logs.  
+Released under the [MIT License](LICENSE). Inter and JetBrains Mono are bundled under the SIL Open Font License.

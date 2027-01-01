@@ -1,0 +1,57 @@
+name: Hardware validation
+description: Share a verified real-device capture to build credibility in the sample library
+labels: ["hardware-validation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Real-device captures are the most valuable contribution to Packet Rescue. Please sanitize any secrets, tokens, or personal identifiers before posting.
+  - type: input
+    id: device
+    attributes:
+      label: Device / board
+      placeholder: "ESP32-S3 LED controller, STM32 Nucleo F411, Xiaomi scooter..."
+    validations:
+      required: true
+  - type: input
+    id: transport
+    attributes:
+      label: Transport
+      options:
+        - Web Serial (USB CDC / UART)
+        - Web Bluetooth (BLE GATT)
+        - Pasted logic analyzer / serial monitor dump
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and OS
+      placeholder: "Edge 131 on Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: actions
+    attributes:
+      label: Two actions that produced the captures
+      description: For example, "Light off (0%)" vs "Brightness 50%" or "Stopped" vs "Moving".
+    validations:
+      required: true
+  - type: textarea
+    id: frames
+    attributes:
+      label: Raw capture A and B (hex)
+      description: Include timestamps and RX/TX prefixes if you have them.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What Packet Rescue found
+      description: Which bytes changed, detected checksum/CRC, and whether you independently confirmed the frame by replaying it.
+  - type: textarea
+    id: remote
+    attributes:
+      label: Exported remote HTML (optional)
+      description: Paste or attach the exported single-file remote if you built one.

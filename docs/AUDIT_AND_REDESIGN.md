@@ -1,3 +1,9 @@
+# Historical audit and redesign plan (superseded)
+
+> This document is an archived snapshot of an audit against an earlier commit (`c4bf664`). Most issues listed here have since been resolved in `main`. See [CHANGELOG.md](../CHANGELOG.md) and the current [README.md](../README.md) for the present state.
+
+---
+
 # Packet Rescue Workbench — Audit and Redesign Plan
 
 Audit date: 31 December 2026  

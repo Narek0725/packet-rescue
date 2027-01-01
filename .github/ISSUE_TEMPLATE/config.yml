@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Live demo
+    url: https://narek0725.github.io/packet-rescue/
+    about: Try the workbench before opening an issue.

@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a protocol, checksum, or workflow improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What capture or workflow is hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Example frames (optional)
+      render: text
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

@@ -1,10 +1,18 @@
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { Packet } from './transports/types';
 import { packetsFromSample, RECORDED_LED_LOG, SAMPLES } from './transports/sampleReplay';
-import { analyzeDiff } from './engine/diff';
-import type { ByteRole } from './engine/diff';
-import { decodeSlice, formatNumber } from './engine/inspector';
-import type { ByteSpan } from './engine/inspector';
+import { analyzeDiff, type ByteRole } from './engine/diff';
+import { decodeSlice, formatNumber, type ByteSpan } from './engine/inspector';
+import {
+  getUniqueSlices,
+  isTypingTarget,
+  parseNumericInput,
+  readSampleRequestFromUrl,
+  sliceHex,
+  toBin,
+  toHex,
+  writeSampleIdToUrl,
+} from './engine/appHelpers';
 import { parseHexLines } from './engine/importText';
 import { appendPacketCapped, LIVE_CAPTURE_PACKET_CAP } from './engine/captureBuffer';
 import {
@@ -34,99 +42,8 @@ import { WorkbenchRail } from './components/WorkbenchRail';
 import type { ChecksumMatch } from './engine/checksums';
 import { buildProtocolFindings, formatLabNotes } from './engine/findings';
 import { formatHexBytes } from './engine/hex';
-import { resolveSampleRequest } from './engine/sampleUrl';
-
-const ROLE_STYLES: Record<ByteRole, { label: string; cell: string; badge: string }> = {
-  static: {
-    label: 'Same both times',
-    cell: 'byte-static',
-    badge: 'role-badge role-static',
-  },
-  changed: {
-    label: 'Changed · likely the value',
-    cell: 'byte-changed',
-    badge: 'role-badge role-changed',
-  },
-  counter: {
-    label: 'Counter · goes up each message',
-    cell: 'byte-counter',
-    badge: 'role-badge role-counter',
-  },
-  tail: {
-    label: 'Tail · usually the checksum',
-    cell: 'byte-tail',
-    badge: 'role-badge role-tail',
-  },
-};
-
-const toHex = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
-const toBin = (n: number) => n.toString(2).padStart(8, '0');
-const sliceHex = (bytes: Uint8Array) => Array.from(bytes).map(toHex).join(' ');
-
-function getUniqueSlices(packets: Packet[], start: number, span: ByteSpan): Uint8Array[] {
-  const seen = new Set<string>();
-  const out: Uint8Array[] = [];
-  for (const pkt of packets) {
-    if (start + span > pkt.bytes.length) continue;
-    const slice = pkt.bytes.slice(start, start + span);
-    const key = Array.from(slice).map(toHex).join('');
-    if (!seen.has(key)) {
-      seen.add(key);
-      out.push(slice);
-    }
-  }
-  return out;
-}
-
-function parseNumericInput(raw: string, fallback: number): { value: number; valid: boolean } {
-  if (raw.trim() === '') return { value: fallback, valid: true };
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed)) return { value: fallback, valid: false };
-  return { value: parsed, valid: true };
-}
-
-function readSampleRequestFromUrl() {
-  if (typeof window === 'undefined') {
-    return { id: SAMPLES[0].id, unknown: null as string | null };
-  }
-  const requested = new URLSearchParams(window.location.search).get('sample');
-  return resolveSampleRequest(
-    requested,
-    SAMPLES.map((sample) => sample.id),
-    SAMPLES[0].id,
-  );
-}
-
-function writeSampleIdToUrl(sampleId: string): void {
-  const url = new URL(window.location.href);
-  url.searchParams.set('sample', sampleId);
-  window.history.replaceState({}, '', url);
-}
-
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
-}
-
-function PacketTicker({ frames }: { frames: string[] }) {
-  if (frames.length === 0) return null;
-  const loop = [...frames, ...frames];
-  return (
-    <div className="packet-ticker hidden sm:block" aria-hidden="true">
-      <div className="packet-ticker-track">
-        {loop.map((frame, index) => (
-          <span
-            key={`${frame}-${index}`}
-            className="font-mono text-[11px] px-2 py-1 rounded-full border"
-          >
-            {frame}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
+import { PacketTicker } from './components/PacketTicker';
+import { ROLE_STYLES } from './components/byteRoles';
 
 export default function App() {
   const initialSampleRequest = readSampleRequestFromUrl();

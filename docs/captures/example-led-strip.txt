@@ -1,0 +1,16 @@
+# Synthetic reference capture — LED Strip (XOR-8)
+# NOT a verified real-hardware capture. Generated from the built-in sample in
+# src/transports/sampleReplay.ts to demonstrate the capture log format.
+#
+# Capture A — Light Off (0%)
+# Capture B — Bright (50%)
+
+[Capture A]
+12:04:11.102 RX AA 03 00 00 55 FC
+12:04:11.140 RX AA 03 00 00 55 FC
+
+[Capture B]
+12:04:18.441 RX AA 03 80 00 55 7C
+12:04:18.902 RX AA 03 FF 00 55 03
+
+# Expected finding: byte [2] is brightness; byte [5] = XOR-8 of bytes [0..4].
